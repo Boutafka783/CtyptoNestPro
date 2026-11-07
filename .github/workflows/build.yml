@@ -1,0 +1,253 @@
+name: Build VoiceAssistant APK
+
+on:
+  push:
+    branches: [ main, master ]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v4
+        with:
+          packages: 'platform-tools'
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Generate project files
+        run: python setup.py
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+          CLAUDE_API_KEY: ${{ secrets.CLAUDE_API_KEY }}
+          VIDEO_SERVER_URL: ${{ secrets.VIDEO_SERVER_URL }}
+          REMOTE_CONFIG_URL: ${{ secrets.REMOTE_CONFIG_URL }}
+
+      # setup.py يعيد كتابة AndroidManifest.xml عبر ElementTree فيصبح البادئة ns0: بدل android:
+      # (صالح لـ aapt2، لكن خطوة الأيقونة والباتشات بالأسفل تُدرج android:... نصياً فتفشل بـ unbound prefix).
+      # نعيد البادئة إلى android: هنا؛ الخطوة بلا أثر إن كانت البادئة android: أصلاً.
+      - name: Normalize AndroidManifest namespace prefix
+        run: |
+          M=app/src/main/AndroidManifest.xml
+          sed -i 's/xmlns:ns0=/xmlns:android=/; s/\bns0:/android:/g' "$M"
+          grep -q 'xmlns:android="http://schemas.android.com/apk/res/android"' "$M" || { echo "❌ ERROR: android namespace missing in manifest"; exit 1; }
+          if grep -q 'ns0:' "$M"; then echo "❌ ERROR: ns0 prefix still present"; exit 1; fi
+          echo "✅ Manifest namespace prefix is android:"
+
+      # 🖼️ جديد: تعديل الصور + إصلاح توليد الصور (ملف image_edit_patch.py بجانب setup.py)
+      # يعمل مباشرة بعد setup.py لأنه يعدّل AiChatService.kt و MainViewModel.kt المولَّدين.
+      - name: Apply Image Editing patch
+        run: |
+          if [ -f "image_edit_patch.py" ]; then
+            python image_edit_patch.py
+          else
+            echo "❌ ERROR: image_edit_patch.py not found!"
+            exit 1
+          fi
+
+      # يتأكد أن الباتش دخل المشروع فعلاً (يُفشل البناء مبكراً برسالة واضحة بدل اكتشاف ذلك بعد الـ APK)
+      - name: Verify Image Editing patch
+        run: |
+          AI=app/src/main/java/com/zevorix/assistant/data/AiChatService.kt
+          VM=app/src/main/java/com/zevorix/assistant/viewmodel/MainViewModel.kt
+          grep -q "suspend fun editImage" "$AI" || { echo "❌ ERROR: editImage missing in AiChatService.kt"; exit 1; }
+          grep -q "/api/ai/image-edit" "$AI" || { echo "❌ ERROR: /api/ai/image-edit not referenced in AiChatService.kt"; exit 1; }
+          grep -q "editAttachedImage" "$VM" || { echo "❌ ERROR: editAttachedImage missing in MainViewModel.kt"; exit 1; }
+          grep -q "IMAGE-GEN-V2" "$VM" || { echo "❌ ERROR: image-request detector fix missing in MainViewModel.kt"; exit 1; }
+          grep -q "IMAGE-GEN-V2" "$AI" || { echo "❌ ERROR: image error-detail fix missing in AiChatService.kt"; exit 1; }
+          echo "✅ Image editing patch is present."
+
+      - name: Create google-services.json
+        run: printf '%s' "$GOOGLE_SERVICES_JSON" > app/google-services.json
+        env:
+          GOOGLE_SERVICES_JSON: ${{ secrets.GOOGLE_SERVICES_JSON }}
+
+      - name: Install ImageMagick
+        run: sudo apt-get update && sudo apt-get install -y imagemagick
+
+      # 🚨 سكربت الأيقونة (معدل لإزالة الخطأ) 🚨
+      - name: Inject Custom App Icon
+        run: |
+          echo "🔍 Searching for image..."
+          ICON_FILE=$(find . -maxdepth 1 -type f \( -iname "*.png" -o -iname "*.jpg" -o -iname "*.jpeg" \) | head -n 1)
+
+          if [ -z "$ICON_FILE" ]; then
+            echo "❌ ERROR: No .jpg or .png image found in the root folder!"
+            exit 1
+          fi
+          
+          echo "✅ Found image: $ICON_FILE"
+          
+          convert "$ICON_FILE" -background none -alpha remove -alpha off /tmp/master_icon.png
+          
+          rm -rf app/src/main/res/mipmap-*
+          rm -f app/src/main/res/drawable/ic_launcher*
+          
+          for d in mdpi hdpi xhdpi xxhdpi xxxhdpi; do
+            mkdir -p "app/src/main/res/mipmap-$d"
+          done
+          
+          convert /tmp/master_icon.png -resize 48x48^ -gravity center -extent 48x48     app/src/main/res/mipmap-mdpi/ic_launcher.png
+          convert /tmp/master_icon.png -resize 72x72^ -gravity center -extent 72x72     app/src/main/res/mipmap-hdpi/ic_launcher.png
+          convert /tmp/master_icon.png -resize 96x96^ -gravity center -extent 96x96     app/src/main/res/mipmap-xhdpi/ic_launcher.png
+          convert /tmp/master_icon.png -resize 144x144^ -gravity center -extent 144x144 app/src/main/res/mipmap-xxhdpi/ic_launcher.png
+          convert /tmp/master_icon.png -resize 192x192^ -gravity center -extent 192x192 app/src/main/res/mipmap-xxhdpi/ic_launcher.png
+
+          for d in mdpi hdpi xhdpi xxhdpi xxxhdpi; do
+            cp "app/src/main/res/mipmap-$d/ic_launcher.png" "app/src/main/res/mipmap-$d/ic_launcher_round.png"
+          done
+          
+          echo "✅ PNGs generated successfully."
+
+          # تعديل المانيفست بالقوة (بدون أوامر تفتيش تفشل البناء)
+          sed -i '/android:icon=/d' app/src/main/AndroidManifest.xml
+          sed -i '/android:roundIcon=/d' app/src/main/AndroidManifest.xml
+          sed -i '0,/<application/s|<application|<application android:icon="@mipmap/ic_launcher" android:roundIcon="@mipmap/ic_launcher_round"|' app/src/main/AndroidManifest.xml
+          
+          echo "✅ Manifest updated successfully."
+
+      - name: Apply Circuit Lab patch
+        run: python circuit_patch.py
+
+      # ⚙️ الخطوة الجديدة: إضافة المختبر الميكانيكي
+      - name: Apply Mechanical Lab patch
+        run: |
+          if [ -f "mech_patch.py" ]; then
+            python mech_patch.py
+          else
+            echo "❌ ERROR: mech_patch.py not found!"
+            exit 1
+          fi
+
+      # 🆕 🆕 🆕 جديد: الذكاء الاصطناعي المحلي - التمريرة الأولى
+      # ═══════════════════════════════════════════════════════════════════════
+      # لماذا هنا؟
+      #   1) robot_lab.html يجب أن يُعدَّل (حقتن زر + JS) قبل أن يضغطه robot_patch.py
+      #      داخل RobotStudioActivity.kt. لو تأخرنا، التعديل لن يدخل APK إطلاقاً.
+      #   2) circuit_sim.html و mech_sim.html يُعدَّلان مباشرة هنا.
+      #   3) LocalAiManager.kt يُنشأ هنا (قبل أي Kotlin آخر يحتاجه).
+      #   4) askLocalAi يُحقن في Circuit/Mech Kotlin (Robot Kotlin غير موجود بعد).
+      # التمريرة الثانية (في الأسفل) ستحقن askLocalAi في Robot Kotlin.
+      # ═══════════════════════════════════════════════════════════════════════
+      - name: Apply Local AI patch (pass 1 — HTMLs + Circuit/Mech Kotlin)
+        run: |
+          if [ -f "local_ai_patch.py" ]; then
+            python local_ai_patch.py
+          else
+            echo "❌ ERROR: local_ai_patch.py not found!"
+            exit 1
+          fi
+
+      # 🤖 الخطوة الجديدة: إضافة صفحة الروبوتات (Robot Patch)
+      # ملاحظة: الآن robot_patch.py يقرأ robot_lab.html المعدَّل من pass 1 ويضغطه
+      - name: Apply Robot patch
+        run: |
+          if [ -f "robot_patch.py" ]; then
+            python robot_patch.py
+          else
+            echo "❌ ERROR: robot_patch.py not found!"
+            exit 1
+          fi
+
+      # 🧪 الخطوة الجديدة: إضافة ميزات بروتيس (Proteus)
+      - name: Apply Proteus patch
+        run: |
+          if [ -f "proteus_patch.py" ]; then
+            python proteus_patch.py
+          else
+            echo "❌ ERROR: proteus_patch.py not found!"
+            exit 1
+          fi
+
+      # 🔗 الخطوة الجديدة: تطبيق الجسر بين المختبرين
+      - name: Apply Bridge patch
+        run: |
+          if [ -f "bridge_patch.py" ]; then
+            python bridge_patch.py
+          else
+            echo "❌ ERROR: bridge_patch.py not found!"
+            exit 1
+          fi
+
+      # 🆕 🆕 🆕 الذكاء الاصطناعي المحلي - التمريرة الثانية (الخطوة القديمة، تعمل كـ pass 2)
+      # ═══════════════════════════════════════════════════════════════════════
+      # لماذا هنا الآن؟
+      #   RobotStudioActivity.kt تم توليده بواسطة robot_patch.py،
+      #   و bridge_patch.py أضاف له loadBridgeState/saveState/loadState.
+      #   الآن نُحقن askLocalAi داخل كلاس Bridge نفسه دون تعارض.
+      #   السكربت idempotent: يتخطى HTMLs وCircuit/Mech Kotlin (تحمل MARK)،
+      #   ويعدّل Robot Kotlin فقط.
+      # ═══════════════════════════════════════════════════════════════════════
+      - name: Apply Local AI patch (pass 2 — Robot Kotlin)
+        run: |
+          if [ -f "local_ai_patch.py" ]; then
+            python local_ai_patch.py
+          else
+            echo "❌ ERROR: local_ai_patch.py not found!"
+            exit 1
+          fi
+        # ملاحظة: HF_TOKEN لم يعد مستخدماً بعد إزالة التوكن من السكربت،
+        # لكننا نتركه هنا حفاظاً على "لا تغيير القديم" — يمكنك حذفه لاحقاً.
+        env:
+          HF_TOKEN: ${{ secrets.HF_TOKEN }}
+
+      - name: Generate Gradle wrapper scripts
+        run: |
+          mkdir -p "$RUNNER_TEMP/wrapper-gen"
+          cd "$RUNNER_TEMP/wrapper-gen"
+          touch settings.gradle
+          gradle wrapper --gradle-version 8.10.2 --distribution-type bin --no-daemon
+          cd "$GITHUB_WORKSPACE"
+          mkdir -p gradle/wrapper
+          cp "$RUNNER_TEMP/wrapper-gen/gradlew" "$RUNNER_TEMP/wrapper-gen/gradlew.bat" .
+          cp "$RUNNER_TEMP/wrapper-gen/gradle/wrapper/gradle-wrapper.jar" gradle/wrapper/
+          chmod +x gradlew
+
+      # Google Play يتطلب رابط سياسة خصوصية؛ إن كان السر فارغاً سيُبنى التطبيق لكن عنصر القائمة سيعرض «غير مُعدّ».
+      - name: Check PRIVACY_POLICY_URL secret
+        run: |
+          if [ -z "$PRIVACY_POLICY_URL" ]; then
+            echo "::warning::PRIVACY_POLICY_URL secret is empty - the in-app Privacy Policy link will not work."
+          fi
+        env:
+          PRIVACY_POLICY_URL: ${{ secrets.PRIVACY_POLICY_URL }}
+
+      - name: Decode Keystore
+        run: echo "$KEYSTORE_BASE64" | base64 -d > app/release.jks
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+
+      # APK للتجربة المباشرة + AAB للرفع على Google Play (المتجر يقبل AAB للتطبيقات الجديدة)
+      - name: Build Release APK + AAB
+        run: |
+          set -o pipefail
+          ./gradlew assembleRelease bundleRelease --stacktrace --console=plain 2>&1 | tee build.log
+        env:
+          KEYSTORE_PATH: "release.jks"
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+          CLAUDE_API_KEY: ${{ secrets.CLAUDE_API_KEY }}
+          VIDEO_SERVER_URL: ${{ secrets.VIDEO_SERVER_URL }}
+          PRIVACY_POLICY_URL: ${{ secrets.PRIVACY_POLICY_URL }}
+          REMOTE_CONFIG_URL: ${{ secrets.REMOTE_CONFIG_URL }}
+
+      
