@@ -1,0 +1,30 @@
+name: Generate Keystore and Base64
+on: workflow_dispatch
+
+jobs:
+  generate:
+    runs-on: ubuntu-latest
+    env:
+      KS_ALIAS: zevorix
+      KS_PASS: "Zevorix123!"
+    steps:
+      - name: Generate Keystore
+        run: |
+          keytool -genkey -v -keystore zevorix.jks -keyalg RSA -keysize 2048 -validity 10000 \
+            -alias "$KS_ALIAS" -storepass "$KS_PASS" -keypass "$KS_PASS" \
+            -dname "CN=Zevorix, OU=Dev, O=Zevorix, L=City, ST=State, C=US"
+
+      - name: Verify Keystore
+        run: keytool -list -v -keystore zevorix.jks -storepass "$KS_PASS"
+
+      - name: Convert to Base64
+        run: base64 -w 0 zevorix.jks > keystore.txt
+
+      - name: Upload Keystore and Base64
+        uses: actions/upload-artifact@v4
+        with:
+          name: keystore-files
+          path: |
+            zevorix.jks
+            keystore.txt
+          retention-days: 1
