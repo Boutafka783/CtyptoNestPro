@@ -1,0 +1,40 @@
+# Keeps the board caches alive (GitHub deletes caches unused for 7 days) so compiles stay fast.
+# Run it once by hand after creating the repo: Actions -> warm -> Run workflow.
+name: warm
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: '0 4 */3 * *'
+
+permissions: {}
+
+jobs:
+  warm:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { core: 'esp32:esp32',              fqbn: 'esp32:esp32:esp32' }
+          - { core: 'arduino:avr',              fqbn: 'arduino:avr:uno' }
+          - { core: 'esp8266:esp8266',          fqbn: 'esp8266:esp8266:nodemcuv2' }
+          - { core: 'STMicroelectronics:stm32', fqbn: 'STMicroelectronics:stm32:GenF1:pnum=BLUEPILL_F103C8' }
+          - { core: 'rp2040:rp2040',            fqbn: 'rp2040:rp2040:rpipico' }
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: arduino/setup-arduino-cli@v2
+      - name: Restore board cache
+        id: cache
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.arduino15
+            ~/Arduino/libraries
+            /tmp/arduino
+          key: arduino-v1-${{ matrix.core }}
+      - name: Install core (only on cache miss)
+        if: steps.cache.outputs.cache-hit != 'true'
+        run: bash ./setup-core.sh "${{ matrix.core }}" "${{ matrix.fqbn }}"
