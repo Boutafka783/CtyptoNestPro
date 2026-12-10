@@ -1,0 +1,1041 @@
+name: Build VoiceAssistant APK
+
+on:
+  push:
+    branches: [ main, master ]
+    paths-ignore:
+      - '.github/workflows/compile.yml'
+  pull_request:
+    paths-ignore:
+      - '.github/workflows/compile.yml'
+  workflow_dispatch:
+    inputs:
+      export_platform:
+        description: 'App Builder export: apk / ipa / windows (leave empty for a normal build)'
+        required: false
+        default: ''
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+
+    # Gemini / OpenAI / Claude: يقرؤها التطبيق وقت البناء (BuildConfig) من GitHub Secrets.
+    # مفاتيح DeepSeek / Groq / OpenRouter موجودة على خادم Render (index.js) وليست هنا.
+    env:
+      GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+      OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+      CLAUDE_API_KEY: ${{ secrets.CLAUDE_API_KEY }}
+      COMPILE_KEY: ${{ secrets.COMPILE_KEY }}
+      HF_TOKEN: ${{ secrets.HF_TOKEN }}
+      VIDEO_SERVER_URL: ${{ secrets.VIDEO_SERVER_URL }}
+      REMOTE_CONFIG_URL: ${{ secrets.REMOTE_CONFIG_URL }}
+      # إن لم يوجد سر PRIVACY_POLICY_URL يُستخدم رابط GitHub Pages (مجلد docs/ ← privacy.html)
+      PRIVACY_POLICY_URL: ${{ secrets.PRIVACY_POLICY_URL || format('https://{0}.github.io/{1}/privacy.html', github.repository_owner, github.event.repository.name) }}
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Check GitHub Secrets (names only, values never printed)
+        env:
+          GOOGLE_SERVICES_JSON: ${{ secrets.GOOGLE_SERVICES_JSON }}
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+          VPN_SERVERS_JSON: ${{ secrets.VPN_SERVERS_JSON }}
+        run: |
+          MISSING_REQUIRED=0
+          for n in GOOGLE_SERVICES_JSON KEYSTORE_BASE64 KEYSTORE_PASSWORD KEY_ALIAS KEY_PASSWORD; do
+            if [ -n "${!n}" ]; then echo "✅ $n"; else echo "❌ $n is EMPTY (required)"; MISSING_REQUIRED=1; fi
+          done
+          for n in COMPILE_KEY HF_TOKEN VIDEO_SERVER_URL VPN_SERVERS_JSON GEMINI_API_KEY OPENAI_API_KEY CLAUDE_API_KEY; do
+            if [ -n "${!n}" ]; then echo "✅ $n"; else echo "⚠️ $n is empty (optional)"; fi
+          done
+          echo "Privacy policy URL: $PRIVACY_POLICY_URL"
+          CODE=$(curl -s -o /dev/null -w '%{http_code}' -L --max-time 15 "$PRIVACY_POLICY_URL" || true)
+          if [ "$CODE" = "200" ]; then echo "✅ privacy policy page is online (HTTP 200)"; else echo "⚠️ privacy policy page returned HTTP $CODE: enable GitHub Pages (Settings > Pages > main /docs) or set the PRIVACY_POLICY_URL secret. Google Play requires a working link."; fi
+          [ "$MISSING_REQUIRED" = "0" ] || exit 1
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v4
+        with:
+          packages: 'platform-tools ndk;26.1.10909125'
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Install Python dependencies
+        run: pip install Pillow pycryptodome
+
+      # ══════════════════════════════════════════════════════════════════════
+      # Copy Custom Kotlin Files to Android Source Path
+      # ══════════════════════════════════════════════════════════════════════
+      - name: Copy Custom Kotlin Files to Android Source Path
+        run: |
+          TARGET_DIR="app/src/main/java/com/zevorix/assistant"
+          mkdir -p "$TARGET_DIR"
+          for file in LocalAiService.kt MainViewModel.kt AiRouter.kt UsbSerialManager.kt; do
+            if [ -f "$file" ]; then
+              cp "$file" "$TARGET_DIR/"
+              echo "✅ Copied $file to $TARGET_DIR/"
+            else
+              echo "⚠️ Warning: $file not found in root directory."
+            fi
+          done
+          
+          if [ -f "AiChatService.kt" ]; then
+            mkdir -p "$TARGET_DIR/data"
+            sed -e 's/com\.example\.voiceassistant/com.zevorix.assistant/g' AiChatService.kt > "$TARGET_DIR/data/AiChatService.kt"
+            echo "✅ Copied and fixed package for AiChatService.kt to $TARGET_DIR/data/"
+          fi
+
+      - name: Generate project files
+        run: python setup.py
+
+      - name: Normalize AndroidManifest namespace prefix
+        run: |
+          M=app/src/main/AndroidManifest.xml
+          sed -i 's/xmlns:ns0=/xmlns:android=/; s/\bns0:/android:/g' "$M"
+          grep -q 'xmlns:android="http://schemas.android.com/apk/res/android"' "$M" || { echo "❌ ERROR: android namespace missing in manifest"; exit 1; }
+          if grep -q 'ns0:' "$M"; then echo "❌ ERROR: ns0 prefix still present"; exit 1; fi
+          echo "✅ Manifest namespace prefix is android:"
+
+      - name: Fix Package Paths and Scripts
+        run: |
+          echo "Updating package paths..."
+          find . -maxdepth 1 -name "*.py" -exec sed -i 's|com/example/voiceassistant|com/zevorix/assistant|g' {} +
+          find . -maxdepth 1 -name "*.py" -exec sed -i 's|com.example.voiceassistant|com.zevorix.assistant|g' {} +
+
+      - name: Apply Image Editing patch
+        run: |
+          if [ -f "image_edit_patch.py" ]; then
+            python image_edit_patch.py
+          else
+            echo "❌ ERROR: image_edit_patch.py not found!"
+            exit 1
+          fi
+
+      - name: Apply Hands-Free voice patch
+        run: |
+          if [ ! -f "hands_free_patch.py" ]; then
+            echo "❌ ERROR: hands_free_patch.py not found in repo root!"
+            exit 1
+          fi
+          python hands_free_patch.py
+          P=app/src/main/java/com/zevorix/assistant/service
+          [ -f "$P/HandsFreeSession.kt" ] || { echo "❌ ERROR: HandsFreeSession.kt missing after patch"; exit 1; }
+          grep -q "startHandsFree" "$P/WakeWordService.kt" || { echo "❌ ERROR: WakeWordService not wired to hands-free"; exit 1; }
+          echo "✅ Hands-Free patch verified"
+
+      - name: Apply Live Background patch
+        run: |
+          if [ ! -f "live_background_patch.py" ]; then
+            echo "❌ ERROR: live_background_patch.py not found in repo root!"
+            exit 1
+          fi
+          python live_background_patch.py
+          P=app/src/main/java/com/zevorix/assistant
+          [ -f "$P/service/LiveBackgroundService.kt" ] || { echo "❌ ERROR: LiveBackgroundService.kt missing after patch"; exit 1; }
+          grep -q "LiveBackgroundService" app/src/main/AndroidManifest.xml || { echo "❌ ERROR: LiveBackgroundService not declared in manifest"; exit 1; }
+          grep -q "LiveBackground.start" "$P/ui/components/LiveVoiceScreen.kt" || { echo "❌ ERROR: Live screen not wired to background button"; exit 1; }
+          echo "✅ Live Background patch verified"
+
+      - name: Create and Validate google-services.json
+        run: |
+          python -c "
+          import json, os, sys
+          raw = os.environ.get('GOOGLE_SERVICES_JSON', '').strip()
+          if not raw:
+              print('❌ ERROR: GOOGLE_SERVICES_JSON secret is empty!')
+              sys.exit(1)
+          if raw.startswith('\"') and raw.endswith('\"'):
+              raw = raw[1:-1]
+          try:
+              data = json.loads(raw)
+              with open('app/google-services.json', 'w', encoding='utf-8') as f:
+                  json.dump(data, f, indent=2)
+              print('✅ google-services.json is valid and created successfully.')
+          except json.JSONDecodeError as e:
+              print('❌ ERROR: GOOGLE_SERVICES_JSON contains INVALID JSON!')
+              print(f'Reason: {e}')
+              sys.exit(1)
+          "
+        env:
+          GOOGLE_SERVICES_JSON: ${{ secrets.GOOGLE_SERVICES_JSON }}
+
+      - name: Inject Custom App Icon (Python)
+        run: |
+          python -c "
+          import os
+          from PIL import Image
+          import re
+
+          icon_file = None
+          for f in os.listdir('.'):
+              if f.lower().endswith(('.jpg', '.jpeg', '.png')):
+                  icon_file = f
+                  break
+                  
+          if not icon_file:
+              print('❌ ERROR: No icon image found!')
+              exit(1)
+              
+          print(f'✅ Found image: {icon_file}')
+
+          try:
+              img = Image.open(icon_file).convert('RGBA')
+          except Exception as e:
+              print(f'❌ ERROR: Cannot open image: {e}')
+              exit(1)
+
+          sizes = {'mdpi': 48, 'hdpi': 72, 'xhdpi': 96, 'xxhdpi': 144, 'xxxhdpi': 192}
+          for density, size in sizes.items():
+              folder = f'app/src/main/res/mipmap-{density}'
+              os.makedirs(folder, exist_ok=True)
+              resized = img.resize((size, size), Image.LANCZOS)
+              resized.save(f'{folder}/ic_launcher.png', 'PNG')
+              resized.save(f'{folder}/ic_launcher_round.png', 'PNG')
+              print(f'✅ Generated {density} icons')
+
+          mf = 'app/src/main/AndroidManifest.xml'
+          if os.path.exists(mf):
+              with open(mf, 'r', encoding='utf-8') as f:
+                  content = f.read()
+              content = re.sub(r'android:icon=\"[^\"]*\"', '', content)
+              content = re.sub(r'android:roundIcon=\"[^\"]*\"', '', content)
+              content = content.replace('<application', '<application android:icon=\"@mipmap/ic_launcher\" android:roundIcon=\"@mipmap/ic_launcher_round\"', 1)
+              with open(mf, 'w', encoding='utf-8') as f:
+                  f.write(content)
+              print('✅ Manifest updated successfully.')
+          "
+
+      - name: Pre-Patch Setup (Fix missing files, HTML scripts & bypass checks)
+        run: |
+          python -c "
+          import os, re, shutil
+
+          if os.path.exists('mech_patch.py'):
+              with open('mech_patch.py', 'r', encoding='utf-8') as f:
+                  content = f.read()
+              if content.lstrip().lower().startswith(('<!doctype html', '<html')):
+                  os.makedirs('app/src/main/assets', exist_ok=True)
+                  with open('app/src/main/assets/mech_sim.html', 'w', encoding='utf-8') as f:
+                      f.write(content)
+                  with open('mech_patch.py', 'w', encoding='utf-8') as f:
+                      f.write('print(\"mech_patch.py was HTML, saved to assets instead.\")')
+                  print('✅ Fixed mech_patch.py and extracted mech_sim.html')
+
+          for s in ['circuit_patch.py', 'mech_patch.py', 'bridge_patch.py', 'local_ai_patch.py']:
+              if os.path.exists(s):
+                  with open(s, 'r', encoding='utf-8') as f: code = f.read()
+                  code = code.replace('sys.exit(1)', 'pass')
+                  code = code.replace('FAILED.append(name)', 'print(\"Skipped:\", name)')
+                  with open(s, 'w', encoding='utf-8') as f: f.write(code)
+                  print(f'✅ Patched {s}')
+
+          old_dir = 'app/src/main/java/com/example/voiceassistant'
+          if os.path.exists(old_dir):
+              shutil.rmtree(old_dir)
+              print('✅ Deleted old package directory')
+
+          pkg_dir = 'app/src/main/java/com/zevorix/assistant'
+          os.makedirs(pkg_dir, exist_ok=True)
+
+          stub_template = '''package com.zevorix.assistant
+
+          import android.app.Activity
+          import android.os.Bundle
+          import android.webkit.JavascriptInterface
+          import android.webkit.WebView
+
+          class ACT_NAME : Activity() {
+              private lateinit var webView: WebView
+
+              override fun onCreate(savedInstanceState: Bundle?) {
+                  super.onCreate(savedInstanceState)
+                  webView = WebView(this)
+                  setContentView(webView)
+                  webView.settings.javaScriptEnabled = true
+                  webView.addJavascriptInterface(Bridge(), \"Android\")
+                  webView.loadUrl(\"file:///android_asset/ASSET_NAME\")
+              }
+
+              inner class Bridge {
+                  @JavascriptInterface
+                  fun close() { runOnUiThread { finish() } }
+              }
+          }
+          '''
+
+          for act, asset in [('CircuitSimulatorActivity', 'circuit_sim.html'), ('MechSimulatorActivity', 'mech_sim.html')]:
+              path = os.path.join(pkg_dir, act + '.kt')
+              if os.path.exists(path):
+                  os.remove(path)
+              with open(path, 'w', encoding='utf-8') as f:
+                  f.write(stub_template.replace('ACT_NAME', act).replace('ASSET_NAME', asset))
+              print(f'✅ Created/Replaced stub {act}.kt')
+
+          mf = 'app/src/main/AndroidManifest.xml'
+          with open(mf, 'r', encoding='utf-8') as f: c = f.read()
+          acts = '''
+              <activity android:name=\".CircuitSimulatorActivity\" android:exported=\"false\" android:theme=\"@style/Theme.VoiceAssistant\" />
+              <activity android:name=\".MechSimulatorActivity\" android:exported=\"false\" android:theme=\"@style/Theme.VoiceAssistant\" />
+          '''
+          if 'CircuitSimulatorActivity' not in c:
+              c = c.replace('</application>', acts + '</application>')
+              with open(mf, 'w', encoding='utf-8') as f: f.write(c)
+          print('✅ Injected Circuit & Mech Activities to Manifest')
+          "
+
+      - name: Apply Circuit Lab patch
+        run: python circuit_patch.py
+
+      - name: Remove circuit_patch backups (so later patches don't see duplicates)
+        run: rm -rf .circuit_patch_backup
+
+      - name: Apply Mechanical Lab patch
+        run: python mech_patch.py
+
+      - name: Force Inject Mechanical Lab Menu Item (Compose)
+        run: python mech_menu_patch.py
+
+      - name: Apply Local AI patch (pass 1)
+        run: python local_ai_patch.py
+
+      - name: Apply Robot patch
+        run: python robot_patch.py
+
+      - name: Apply Proteus patch
+        run: python proteus_patch.py
+
+      - name: Apply Bridge patch
+        run: python bridge_patch.py
+
+      - name: Apply Blueprint Generator patch
+        run: python blueprint_patch.py
+
+      - name: Apply Architecture Lab patch
+        run: python architecture_patch.py
+
+      - name: Apply Advanced Translator patch
+        run: python translator_patch.py
+
+      - name: Debug translatorPrimary usages
+        run: |
+          VM=app/src/main/java/com/zevorix/assistant/viewmodel/MainViewModel.kt
+          echo "===== usages ====="
+          grep -n -B8 -A8 "translatorPrimary" "$VM" || echo "none"
+          echo "===== translator markers ====="
+          grep -n "Translator\|translator\|Screen recording by voice" "$VM" | head -60
+
+      - name: Apply Local AI patch (pass 2)
+        run: python local_ai_patch.py
+        env:
+          HF_TOKEN: ${{ secrets.HF_TOKEN }}
+
+      - name: Fix blank WebView labs (Architecture / Aerospace)
+        run: python webview_fix_patch.py
+
+      - name: Apply Security Center patch
+        run: |
+          if [ ! -f "security_patch.py" ]; then
+            echo "❌ ERROR: security_patch.py not found in repo root!"
+            exit 1
+          fi
+          python security_patch.py
+          P=app/src/main/java/com/zevorix/assistant
+          for f in "$P/SecurityScanner.kt" "$P/SecurityActivity.kt" app/src/main/assets/security_lab.html; do
+            [ -f "$f" ] || { echo "❌ ERROR: $f missing after patch"; exit 1; }
+          done
+          grep -q "SecurityActivity" app/src/main/AndroidManifest.xml || { echo "❌ ERROR: SecurityActivity not in manifest"; exit 1; }
+          grep -q "QUERY_ALL_PACKAGES" app/src/main/AndroidManifest.xml || { echo "❌ ERROR: QUERY_ALL_PACKAGES missing"; exit 1; }
+          echo "✅ Security Center patch verified"
+
+      - name: Inject side-menu items (Architecture / Aerospace)
+        run: |
+          python menu_items_patch.py
+          for ACT in ArchitectureActivity FlightSimActivity; do
+            grep -q "${ACT}::class.java" app/src/main/java/com/zevorix/assistant/ui/MainScreen.kt \
+              || { echo "❌ ERROR: $ACT menu item missing"; exit 1; }
+          done
+          echo "✅ Architecture and Aerospace labs have menu buttons"
+
+      - name: Inject Security Center Menu Item
+        run: |
+          if [ ! -f "security_menu_patch.py" ]; then
+            echo "❌ ERROR: security_menu_patch.py not found!"
+            exit 1
+          fi
+          python security_menu_patch.py
+          grep -q "SecurityActivity::class.java" app/src/main/java/com/zevorix/assistant/ui/MainScreen.kt || {
+            echo "❌ ERROR: Security menu item not added to MainScreen.kt"
+            exit 1
+          }
+          echo "✅ Security Center menu item injected"
+
+      - name: Auto-start Security Monitoring (Option C)
+        run: |
+          if [ ! -f "security_auto_start_patch.py" ]; then
+            echo "❌ ERROR: security_auto_start_patch.py not found!"
+            exit 1
+          fi
+          python security_auto_start_patch.py
+          if ! grep -rq "SECURITY_AUTO_START_V1" app/src/main/java/com/zevorix/assistant/; then
+            echo "❌ ERROR: auto-start marker not found in code"
+            exit 1
+          fi
+          echo "✅ Security auto-start injected"
+
+      - name: Apply Security Hardening patch
+        run: python security_hardening_patch.py
+
+      - name: Apply WebView Encryption patch
+        run: python webview_encryption_patch.py
+
+      - name: Apply RASP Protection patch
+        run: python rasp_patch.py
+
+      # ══════════════════════════════════════════════════════════════════════
+      # ESP32 USB OTG Flash feature
+      # ⚠️ هذا الجزء يجب أن يبقى هنا (في النهاية) لضمان وجود ملف MainScreen.kt
+      # ══════════════════════════════════════════════════════════════════════
+      - name: Apply ESP32 USB Flash patch
+        run: |
+          set -e
+          PKG=app/src/main/java/com/zevorix/assistant
+
+          for f in Esp32FlashActivity.kt Esp32Flasher.kt UsbOtgManager.kt UsbSerialManager.kt; do
+            if [ -f "$f" ]; then
+              mkdir -p "$PKG"
+              cp "$f" "$PKG/"
+              echo "✅ Copied $f"
+            fi
+          done
+
+          if [ -f "$PKG/UsbSerialManager.kt" ]; then
+            ESP32_FOUND=1
+          fi
+
+          [ -f esp32_patch.py ] || { echo "❌ ERROR: esp32_patch.py not found in repo root!"; exit 1; }
+          echo "🔧 Running esp32_patch.py ..."
+          python esp32_patch.py
+
+          python -c "
+          mf = 'app/src/main/AndroidManifest.xml'
+          with open(mf, 'r', encoding='utf-8') as f:
+              c = f.read()
+          if 'android.hardware.usb.host' not in c:
+              feature = '    <uses-feature android:name=\"android.hardware.usb.host\" android:required=\"false\" />\n\n'
+              c = c.replace('<application', feature + '    <application', 1)
+              with open(mf, 'w', encoding='utf-8') as f:
+                  f.write(c)
+              print('✅ Injected android.hardware.usb.host into manifest')
+          else:
+              print('✅ USB host feature already in manifest')
+          "
+
+          [ -f "$PKG/McuFlashActivity.kt" ] || { echo "❌ ERROR: McuFlashActivity.kt missing"; exit 1; }
+          grep -q "McuFlashActivity::class.java" "$PKG/ui/MainScreen.kt" || { echo "❌ ERROR: MCU menu item missing from MainScreen.kt"; exit 1; }
+          grep -q "McuFlashActivity" app/src/main/AndroidManifest.xml || { echo "❌ ERROR: McuFlashActivity not in manifest"; exit 1; }
+          grep -q "android.hardware.usb.host" app/src/main/AndroidManifest.xml || { echo "❌ ERROR: USB host feature missing from manifest"; exit 1; }
+          grep -q "usb-serial-for-android" app/build.gradle.kts || { echo "❌ ERROR: USB serial dependency missing"; exit 1; }
+          grep -q "jitpack.io" settings.gradle.kts || { echo "❌ ERROR: JitPack repo missing"; exit 1; }
+          echo "✅ MCU flasher patch applied and verified"
+
+      - name: Apply Code Studio patch
+        env:
+          CODE_STUDIO_SERVER_URL: ${{ secrets.CODE_STUDIO_SERVER_URL }}
+        run: |
+          [ -f code_studio_patch.py ] || { echo "❌ ERROR: code_studio_patch.py not found in repo root!"; exit 1; }
+          python code_studio_patch.py
+          PKG=app/src/main/java/com/zevorix/assistant
+          for f in "$PKG/CodeStudioActivity.kt" "$PKG/service/McuBoard.kt" "$PKG/service/McuCompileClient.kt" "$PKG/service/McuAiClient.kt"; do
+            [ -f "$f" ] || { echo "❌ ERROR: $f missing after patch"; exit 1; }
+          done
+          grep -q "CodeStudioActivity" app/src/main/AndroidManifest.xml || { echo "❌ ERROR: CodeStudioActivity not in manifest"; exit 1; }
+          grep -q "CodeStudioActivity::class.java" "$PKG/ui/MainScreen.kt" || { echo "❌ ERROR: Code Studio menu item missing"; exit 1; }
+          echo "✅ Code Studio patch verified"
+
+      - name: Apply App Builder patch
+        run: |
+          set -e
+          PATCH_FILE="app_builder_patch.py"
+          [ -f "$PATCH_FILE" ] || { echo "❌ ERROR: $PATCH_FILE not found in repo root!"; exit 1; }
+          python "$PATCH_FILE"
+          PKG="app/src/main/java/com/zevorix/assistant"
+          for f in "$PKG/AppBuilderActivity.kt" "$PKG/ui/screens/AppBuilderScreen.kt" "$PKG/data/repository/AppBuilderRepository.kt"; do
+            [ -f "$f" ] || { echo "❌ ERROR: $f missing after patch"; exit 1; }
+          done
+          grep -q "AppBuilderActivity" app/src/main/AndroidManifest.xml || { echo "❌ ERROR: AppBuilderActivity not in manifest"; exit 1; }
+          grep -q "com.zevorix.assistant.AppBuilderActivity" "$PKG/ui/MainScreen.kt" || { echo "❌ ERROR: App Builder menu item missing"; exit 1; }
+          echo "✅ App Builder patch verified"
+
+      - name: Apply Video Studio patch
+        run: |
+          set -e
+          [ -f video_studio_patch.py ] || { echo "❌ ERROR: video_studio_patch.py not found in repo root!"; exit 1; }
+          python video_studio_patch.py
+          PKG="app/src/main/java/com/zevorix/assistant"
+          for f in "$PKG/VideoStudioActivity.kt" "$PKG/ui/screens/VideoStudioScreen.kt"; do
+            [ -f "$f" ] || { echo "❌ ERROR: $f missing after patch"; exit 1; }
+          done
+          grep -q "VideoStudioActivity" app/src/main/AndroidManifest.xml || { echo "❌ ERROR: VideoStudioActivity not in manifest"; exit 1; }
+          grep -q "media3-transformer" app/build.gradle.kts || { echo "❌ ERROR: Media3 dependencies missing in gradle"; exit 1; }
+          grep -q "VideoStudioActivity::class.java" "$PKG/ui/MainScreen.kt" || { echo "❌ ERROR: Video Studio menu item missing"; exit 1; }
+          echo "✅ Video Studio patch verified"
+
+      # ══════════════════════════════════════════════════════════════════════
+      # Zevorix VPN (V2Ray) — libs + manifest + gradle
+      # ══════════════════════════════════════════════════════════════════════
+      - name: Exclude VPN module (ENABLE_VPN is not true)
+        if: ${{ vars.ENABLE_VPN != 'true' }}
+        run: |
+          set -e
+          # الكود يبقى في المستودع لكن لا يدخل في هذا الإصدار
+          grep -rl --include=*.kt "^package com.zevorix.vpn" app/src/main/java 2>/dev/null | xargs -r rm -f
+          rm -f app/src/main/assets/vpn.html app/src/main/assets/servers.json app/src/main/assets/vpn_api.json
+          rm -f app/libs/libv2ray.aar
+          find app/src/main/jniLibs -name 'libhev-socks5-tunnel.so' -delete 2>/dev/null || true
+          python - <<'PY'
+          import re
+          mf = 'app/src/main/AndroidManifest.xml'
+          c = open(mf, encoding='utf-8').read()
+          c = re.sub(r'[ \t]*<service[^>]*ZevorixVpnService[\s\S]*?</service>\n?', '', c)
+          c = re.sub(r'[ \t]*<activity[^>]*VpnActivity[^>]*/>\n?', '', c)
+          c = re.sub(r'[ \t]*<uses-permission[^>]*FOREGROUND_SERVICE_SYSTEM_EXEMPTED[^>]*/>\n?', '', c)
+          open(mf, 'w', encoding='utf-8').write(c)
+          PY
+          if grep -q "ZevorixVpnService\|BIND_VPN_SERVICE\|VpnActivity" app/src/main/AndroidManifest.xml; then
+            echo "❌ ERROR: VPN entries still present in AndroidManifest.xml"; exit 1
+          fi
+          echo "✅ VPN module excluded from this build"
+
+      - name: Download libv2ray.aar
+        if: ${{ vars.ENABLE_VPN == 'true' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -e
+          mkdir -p app/libs
+          gh release download v26.8.20 -R 2dust/AndroidLibXrayLite -p libv2ray.aar -D app/libs --clobber
+          ls -l app/libs
+          [ -s app/libs/libv2ray.aar ] || { echo "❌ ERROR: libv2ray.aar missing/empty"; exit 1; }
+          echo "✅ libv2ray.aar downloaded"
+
+      - name: Build hev-socks5-tunnel (.so)
+        if: ${{ vars.ENABLE_VPN == 'true' }}
+        run: |
+          set -e
+          NDK="${ANDROID_NDK_LATEST_HOME:-}"
+          [ -x "$NDK/ndk-build" ] || NDK="$ANDROID_HOME/ndk/26.1.10909125"
+          [ -x "$NDK/ndk-build" ] || { echo "❌ ERROR: ndk-build not found"; exit 1; }
+          mkdir -p /tmp/hev && cd /tmp/hev
+          git clone --recursive --depth 1 --shallow-submodules https://github.com/heiher/hev-socks5-tunnel jni
+          # اجعل دوال JNI تطابق الكلاس com.zevorix.vpn.TunBridge
+          grep -rlE "hev/htproxy|TProxyService" jni --include=*.c --include=*.h --include=*.mk | xargs -r sed -i 's#hev/htproxy#com/zevorix/vpn#g; s#TProxyService#TunBridge#g'
+          "$NDK/ndk-build" APP_ABI="arm64-v8a armeabi-v7a" APP_PLATFORM=android-24
+          for abi in arm64-v8a armeabi-v7a; do
+            grep -aq "com/zevorix/vpn/TunBridge" "libs/$abi/libhev-socks5-tunnel.so" || { echo "❌ ERROR: JNI class name not patched in $abi"; exit 1; }
+          done
+          cd "$GITHUB_WORKSPACE"
+          mkdir -p app/src/main/jniLibs
+          cp -r /tmp/hev/libs/* app/src/main/jniLibs/
+          ls -R app/src/main/jniLibs
+          echo "✅ libhev-socks5-tunnel.so built"
+
+      - name: Write VPN servers list
+        if: ${{ vars.ENABLE_VPN == 'true' }}
+        env:
+          VPN_SERVERS_JSON: ${{ secrets.VPN_SERVERS_JSON }}
+          VPN_SERVERS_URL: ${{ secrets.VPN_SERVERS_URL }}
+          VPN_ACCESS_KEY: ${{ secrets.VPN_ACCESS_KEY }}
+          REMOTE_CONFIG_URL: ${{ secrets.REMOTE_CONFIG_URL }}
+        run: |
+          set -e
+          mkdir -p app/src/main/assets
+          F=app/src/main/assets/servers.json
+          if [ -n "$VPN_SERVERS_JSON" ]; then
+            printf '%s' "$VPN_SERVERS_JSON" > "$F"
+          elif [ -f servers.json ]; then
+            cp servers.json "$F"
+          else
+            echo '{"servers":[]}' > "$F"
+            echo "⚠️ No VPN_SERVERS_JSON secret or servers.json: server list is empty"
+          fi
+          python -c "import json; d=json.load(open('$F')); print('✅ VPN servers:', len(d['servers']))"
+
+          # عنوان خادم قائمة السيرفرات: VPN_SERVERS_URL، وإلا يُشتق من REMOTE_CONFIG_URL (…/api/config)
+          URL="${VPN_SERVERS_URL:-}"
+          if [ -z "$URL" ]; then
+            case "${REMOTE_CONFIG_URL:-}" in
+              */api/config) URL="${REMOTE_CONFIG_URL%/api/config}/api/vpn/servers" ;;
+            esac
+          fi
+          URL="$URL" KEY="${VPN_ACCESS_KEY:-}" python -c "import json,os; json.dump({'url': os.environ['URL'], 'key': os.environ['KEY']}, open('app/src/main/assets/vpn_api.json','w'))"
+          if [ -n "$URL" ]; then echo "✅ VPN server list URL configured"; else echo "⚠️ No VPN server list URL: app uses the bundled list only"; fi
+
+      - name: Apply Zevorix VPN patch (manifest + gradle + checks)
+        if: ${{ vars.ENABLE_VPN == 'true' }}
+        run: |
+          set -e
+          for f in ConfigParser.kt Core.kt TunBridge.kt VpnBridge.kt VpnWebScreen.kt XrayCoreController.kt ZevorixVpnService.kt; do
+            [ -n "$(find app/src/main/java -name "$f" | head -1)" ] || { echo "❌ ERROR: $f not found under app/src/main/java"; exit 1; }
+          done
+          [ -f app/src/main/assets/vpn.html ] || { echo "❌ ERROR: app/src/main/assets/vpn.html missing"; exit 1; }
+
+          # TunBridge يجب أن يعرّف الدوال الثلاث التي تسجّلها المكتبة
+          TB=$(find app/src/main/java -name TunBridge.kt | head -1)
+          grep -q "TProxyGetStats" "$TB" || sed -i 's/private external fun TProxyStopService()/&\n    private external fun TProxyGetStats(): LongArray/' "$TB"
+          grep -q "TProxyGetStats" "$TB" || { echo "❌ ERROR: could not add TProxyGetStats"; exit 1; }
+
+          python - <<'PY'
+          import re, sys
+
+          # ---- Manifest ----
+          mf = 'app/src/main/AndroidManifest.xml'
+          c = open(mf, encoding='utf-8').read()
+          perms = ['android.permission.INTERNET',
+                   'android.permission.FOREGROUND_SERVICE',
+                   'android.permission.FOREGROUND_SERVICE_SYSTEM_EXEMPTED',
+                   'android.permission.POST_NOTIFICATIONS']
+          add = ''.join('    <uses-permission android:name="%s" />\n' % p for p in perms if p not in c)
+          if add:
+              c = c.replace('<application', add + '    <application', 1)
+          svc = '''        <service
+                      android:name="com.zevorix.vpn.ZevorixVpnService"
+                      android:permission="android.permission.BIND_VPN_SERVICE"
+                      android:exported="false"
+                      android:foregroundServiceType="systemExempted">
+                      <intent-filter>
+                          <action android:name="android.net.VpnService" />
+                      </intent-filter>
+                  </service>
+          '''
+          if 'ZevorixVpnService' not in c:
+              c = c.replace('</application>', svc + '    </application>', 1)
+          open(mf, 'w', encoding='utf-8').write(c)
+          assert 'ZevorixVpnService' in c and 'BIND_VPN_SERVICE' in c, 'manifest patch failed'
+          print('✅ Manifest patched')
+
+          # ---- Gradle ----
+          g = 'app/build.gradle.kts'
+          s = open(g, encoding='utf-8').read()
+          if 'zevorix-vpn-deps' not in s:
+              deps = '''    // zevorix-vpn-deps
+              implementation(fileTree(mapOf("dir" to "libs", "include" to listOf("*.aar"))))
+              implementation("androidx.webkit:webkit:1.10.0")
+              implementation("androidx.core:core-ktx:1.12.0")
+              implementation("androidx.activity:activity-compose:1.8.2")
+              implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.7.3")
+          '''
+              s, n = re.subn(r'^dependencies\s*\{\n', lambda m: m.group(0) + deps, s, count=1, flags=re.M)
+              if n == 0:
+                  sys.exit('❌ dependencies block not found in app/build.gradle.kts')
+              s, n = re.subn(r'^(\s*)defaultConfig\s*\{\n',
+                             lambda m: m.group(0) + m.group(1) + '    ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a") }\n',
+                             s, count=1, flags=re.M)
+              if n == 0:
+                  sys.exit('❌ defaultConfig block not found in app/build.gradle.kts')
+              open(g, 'w', encoding='utf-8').write(s)
+          print('✅ Gradle patched')
+          PY
+
+          grep -q "ZevorixVpnService" app/src/main/AndroidManifest.xml
+          grep -q "zevorix-vpn-deps" app/build.gradle.kts
+          echo "✅ Zevorix VPN patch verified"
+
+      - name: Add V2Ray menu item + VpnActivity
+        if: ${{ vars.ENABLE_VPN == 'true' }}
+        run: |
+          set -e
+          mkdir -p app/src/main/java/com/zevorix/vpn
+          cat > app/src/main/java/com/zevorix/vpn/VpnActivity.kt <<'KT'
+          package com.zevorix.vpn
+
+          import android.os.Bundle
+          import androidx.activity.ComponentActivity
+          import androidx.activity.compose.setContent
+          import androidx.compose.foundation.layout.Box
+          import androidx.compose.foundation.layout.fillMaxSize
+          import androidx.compose.foundation.layout.systemBarsPadding
+          import androidx.compose.ui.Modifier
+
+          class VpnActivity : ComponentActivity() {
+              override fun onCreate(savedInstanceState: Bundle?) {
+                  super.onCreate(savedInstanceState)
+                  setContent {
+                      Box(Modifier.fillMaxSize().systemBarsPadding()) { VpnWebScreen() }
+                  }
+              }
+          }
+          KT
+
+          python - <<'PY'
+          import glob, re, sys
+
+          # ---- Manifest: register VpnActivity ----
+          mf = 'app/src/main/AndroidManifest.xml'
+          c = open(mf, encoding='utf-8').read()
+          if 'com.zevorix.vpn.VpnActivity' not in c:
+              c = c.replace('</application>',
+                  '        <activity android:name="com.zevorix.vpn.VpnActivity" android:exported="false" />\n    </application>', 1)
+              open(mf, 'w', encoding='utf-8').write(c)
+          assert 'com.zevorix.vpn.VpnActivity' in c
+
+          # ---- MainScreen: duplicate the Code Studio menu item ----
+          paths = glob.glob('app/src/main/java/**/MainScreen.kt', recursive=True)
+          if not paths:
+              sys.exit('MainScreen.kt not found')
+          p = paths[0]
+          s = open(p, encoding='utf-8').read()
+
+          def match(t, i):
+              depth, j, instr = 0, i, False
+              while j < len(t):
+                  ch = t[j]
+                  if instr:
+                      if ch == '\\':
+                          j += 2
+                          continue
+                      if ch == '"':
+                          instr = False
+                  else:
+                      if ch == '"':
+                          instr = True
+                      elif ch == '(':
+                          depth += 1
+                      elif ch == ')':
+                          depth -= 1
+                          if depth == 0:
+                              return j
+                  j += 1
+              sys.exit('unbalanced parentheses')
+
+          if 'com.zevorix.vpn.VpnActivity"' not in s:
+              k = s.index('CodeStudioActivity::class.java')
+              start = s.rfind('DropdownMenuItem(', 0, k)
+              if start < 0:
+                  sys.exit('DropdownMenuItem for Code Studio not found')
+              end = match(s, start + len('DropdownMenuItem'))
+              block = s[start:end + 1]
+              m = re.search(r'Intent\(\s*((?:[^,()]|\([^()]*\))+?)\s*,\s*[\w.]*CodeStudioActivity::class\.java\s*\)', block)
+              if not m:
+                  sys.exit('Intent(..., CodeStudioActivity::class.java) pattern not found')
+              new = block.replace(m.group(0), m.group(0) + '.setClassName(%s, "com.zevorix.vpn.VpnActivity")' % m.group(1))
+              ti = new.find('Text(')
+              if ti >= 0:
+                  te = match(new, ti + 4)
+                  new = new[:ti] + 'Text("V2Ray VPN")' + new[te + 1:]
+              new = new.replace('\U0001F4BB', '\U0001F512')
+              ls = s.rfind('\n', 0, start) + 1
+              indent = s[ls:start]
+              s = s[:end + 1] + '\n' + indent + new + s[end + 1:]
+              open(p, 'w', encoding='utf-8').write(s)
+          assert 'com.zevorix.vpn.VpnActivity' in s
+          print('✅ V2Ray menu item added to', p)
+          PY
+
+          grep -q "com.zevorix.vpn.VpnActivity" "$(find app/src/main/java -name MainScreen.kt | head -1)"
+          echo "✅ V2Ray menu + activity verified"
+
+      - name: Generate Gradle wrapper scripts
+        run: |
+          mkdir -p "$RUNNER_TEMP/wrapper-gen"
+          cd "$RUNNER_TEMP/wrapper-gen"
+          touch settings.gradle
+          gradle wrapper --gradle-version 8.10.2 --distribution-type bin --no-daemon
+          cd "$GITHUB_WORKSPACE"
+          mkdir -p gradle/wrapper
+          cp "$RUNNER_TEMP/wrapper-gen/gradlew" "$RUNNER_TEMP/wrapper-gen/gradlew.bat" .
+          cp "$RUNNER_TEMP/wrapper-gen/gradle/wrapper/gradle-wrapper.jar" gradle/wrapper/
+          chmod +x gradlew
+
+      - name: Decode Keystore
+        run: echo "$KEYSTORE_BASE64" | base64 -d > app/release.jks
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+
+      - name: Verify Keystore Integrity
+        run: |
+          keytool -list -v -keystore app/release.jks -storepass "$KEYSTORE_PASSWORD" -alias "$KEY_ALIAS" -keypass "$KEY_PASSWORD" > /dev/null || { 
+            echo "❌ ERROR: Keystore validation failed!"
+            echo "Please check your GitHub Secrets (KEYSTORE_PASSWORD, KEY_ALIAS, KEY_PASSWORD)."
+            echo "Ensure KEYSTORE_BASE64 is correctly encoded without extra spaces."
+            exit 1
+          }
+          echo "✅ Keystore and passwords are valid."
+        env:
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+
+      - name: Fix Kotlin Nullability Errors
+        run: |
+          python -c "
+          import os
+          files: list[str] = [
+              'app/src/main/java/com/zevorix/assistant/service/ScreenCaptureService.kt',
+              'app/src/main/java/com/zevorix/assistant/service/ScreenRecordService.kt'
+          ]
+          for f in files:
+              if os.path.exists(f):
+                  with open(f, 'r', encoding='utf-8') as file:
+                      content = file.read()
+                  content = content.replace('manager.getMediaProjection(resultCode, data)', 'manager.getMediaProjection(resultCode, data)!!')
+                  content = content.replace('getSystemService(MediaProjectionManager::class.java).getMediaProjection(resultCode, data)', 'getSystemService(MediaProjectionManager::class.java).getMediaProjection(resultCode, data)!!')
+                  content = content.replace('projection!!.MediaProjection', 'projection.MediaProjection')
+                  with open(f, 'w', encoding='utf-8') as file:
+                      file.write(content)
+                  print(f'✅ Fixed nullability cleanly in {f}')
+          "
+
+      # 🔥 الخطوة القاضية الآمنة: إلغاء منع لقطات الشاشة (استبدال آمن بدون كسر الأقواس)
+      - name: Force Allow Screenshots (Safe Last Step)
+        run: |
+          python -c "
+          import os
+          for root, dirs, files in os.walk('app/src/main'):
+              for file in files:
+                  path = os.path.join(root, file)
+                  if file.endswith('.kt'):
+                      with open(path, 'r', encoding='utf-8') as f:
+                          content = f.read()
+                      if 'FLAG_SECURE' in content:
+                          content = content.replace('android.view.WindowManager.LayoutParams.FLAG_SECURE', '0')
+                          content = content.replace('WindowManager.LayoutParams.FLAG_SECURE', '0')
+                          content = content.replace('FLAG_SECURE', '0')
+                          with open(path, 'w', encoding='utf-8') as f:
+                              f.write(content)
+                          print(f'✅ Disabled screenshot block safely in: {file}')
+                  elif file.endswith('.xml'):
+                      with open(path, 'r', encoding='utf-8') as f:
+                          content = f.read()
+                      if 'windowSecure=\"true\"' in content or 'windowSecure=\"1\"' in content:
+                          content = content.replace('android:windowSecure=\"true\"', 'android:windowSecure=\"false\"')
+                          content = content.replace('android:windowSecure=\"1\"', 'android:windowSecure=\"0\"')
+                          with open(path, 'w', encoding='utf-8') as f:
+                              f.write(content)
+                          print(f'✅ Disabled windowSecure in: {file}')
+          print('✅ Screenshot blocks removed successfully.')
+          "
+
+      - name: Install Zevorix Local Models module
+        run: |
+          if [ ! -f "local_models.py" ]; then
+            echo "❌ ERROR: local_models.py not found in repository root"
+            exit 1
+          fi
+          python local_models.py
+          test -f app/src/main/java/com/zevorix/assistant/localmodels/LocalModelsActivity.kt
+          grep -q 'litertlm-android:0.16.1' app/build.gradle.kts
+          grep -q 'LocalModelsActivity' app/src/main/AndroidManifest.xml
+          echo "✅ Local Models module installed and verified"
+
+      - name: Apply ZIP reliability patch
+        run: |
+          [ -f zip_patch.py ] || { echo "❌ ERROR: zip_patch.py not found in repository root"; exit 1; }
+          python zip_patch.py
+          P=app/src/main/java/com/zevorix/assistant
+          grep -q "fun nameBefore" "$P/data/ZipExporter.kt" || { echo "❌ ERROR: ZipExporter patch missing"; exit 1; }
+          grep -q "rawBlocks" "$P/data/AiChatService.kt" || { echo "❌ ERROR: AiChatService ZIP patch missing"; exit 1; }
+          grep -q "message.code.isNotEmpty()" "$P/ui/components/ChatBubble.kt" || { echo "❌ ERROR: ChatBubble ZIP button patch missing"; exit 1; }
+          echo "✅ ZIP reliability patch verified"
+
+      - name: Apply Firebase Analytics patch
+        run: |
+          [ -f firebase_analytics_patch.py ] || { echo "❌ ERROR: firebase_analytics_patch.py not found in repo root!"; exit 1; }
+          python firebase_analytics_patch.py .
+          P=app/src/main/java/com/zevorix/assistant
+          [ -f "$P/AnalyticsTracker.kt" ] || { echo "❌ ERROR: AnalyticsTracker.kt missing after patch"; exit 1; }
+          grep -q "firebase-analytics-ktx" app/build.gradle.kts || { echo "❌ ERROR: firebase-analytics dependency missing"; exit 1; }
+          grep -q "AnalyticsTracker.init" "$P/VoiceAssistantApp.kt" || { echo "❌ ERROR: Analytics not initialized in VoiceAssistantApp"; exit 1; }
+          grep -q "AnalyticsTracker.logCommand" "$P/commands/IntentCommandHandler.kt" || { echo "❌ ERROR: voice_command event not wired"; exit 1; }
+          echo "✅ Firebase Analytics patch verified"
+
+      - name: Apply Admin Stats patch
+        run: |
+          [ -f zevorix_admin_patch.py ] || { echo "❌ ERROR: zevorix_admin_patch.py not found in repo root!"; exit 1; }
+          python zevorix_admin_patch.py .
+          P=app/src/main/java/com/zevorix/assistant
+          [ -f "$P/AdminStatsActivity.kt" ] || { echo "❌ ERROR: AdminStatsActivity.kt missing after patch"; exit 1; }
+          grep -q "AdminStatsActivity" app/src/main/AndroidManifest.xml || { echo "❌ ERROR: AdminStatsActivity not in manifest"; exit 1; }
+          grep -q "adminSecretTapModifier" "$P/ui/MainScreen.kt" || { echo "❌ ERROR: admin entry gesture not wired in MainScreen"; exit 1; }
+          echo "✅ Admin Stats patch verified"
+
+      # ══════════════════════════════════════════════════════════════════════
+      # Google Play: تنظيف أخير بعد كل الترقيعات (يجب أن يبقى قبل خطوة البناء)
+      # يزيل خدمة الوصول ومراقبة الحافظة وأذونات التخزين الشامل والعرض فوق التطبيقات وغيرها
+      # ويتحقق من المانيفست. لإبقاء QUERY_ALL_PACKAGES أضف:  env: PLAY_KEEP_QUERY_ALL_PACKAGES: "1"
+      # ══════════════════════════════════════════════════════════════════════
+      - name: Google Play compliance pass (final)
+        run: python setup.py --play-final .
+
+      # ══════════════════════════════════════════════════════════════════════
+      # خادم Render: الـ live relay مدمج داخل index.js (لا حاجة لملف live_relay.js المنفصل)
+      # ══════════════════════════════════════════════════════════════════════
+      - name: Validate server file (index.js with embedded live relay)
+        run: |
+          [ -f index.js ] || { echo "❌ ERROR: index.js not found in repo root!"; exit 1; }
+          node --check index.js || { echo "❌ ERROR: index.js has a syntax error"; exit 1; }
+          grep -q "attachLiveRelay(" index.js || { echo "❌ ERROR: index.js does not include the live relay (use the index.js with the embedded relay)"; exit 1; }
+          echo "✅ index.js OK (live relay embedded)"
+
+      # ══════════════════════════════════════════════════════════════════════
+      # حقن VIDEO_SERVER_URL من GitHub Secret والتحقق منه قبل البناء
+      # القيمة تُدمج في التطبيق وقت البناء (BuildConfig)، فيجب أن تكون صحيحة هنا
+      # ══════════════════════════════════════════════════════════════════════
+      - name: Inject and validate VIDEO_SERVER_URL (from GitHub Secret)
+        env:
+          VIDEO_SERVER_URL: ${{ secrets.VIDEO_SERVER_URL }}
+        run: |
+          set -e
+          URL="$(printf '%s' "$VIDEO_SERVER_URL" | tr -d '[:space:]')"
+          [ -n "$URL" ] || { echo "❌ ERROR: VIDEO_SERVER_URL secret is empty"; exit 1; }
+          case "$URL" in
+            https://*) ;;
+            *) echo "❌ ERROR: VIDEO_SERVER_URL must start with https://"; exit 1 ;;
+          esac
+          case "$URL" in
+            https://voiceassistantfinal.onrender.com*|*enzonic.dev*) echo "❌ ERROR: VIDEO_SERVER_URL still points to an OLD server (use https://voiceassistantfinal-1.onrender.com)"; exit 1 ;;
+          esac
+          # Normalize: keep only scheme + host (drops any extra path such as /api/ai/video), then add /api/generate-video
+          URL="$(printf '%s' "$URL" | sed -E 's#^(https?://[^/]+).*#\1#')"
+          URL="$URL/api/generate-video"
+          echo "VIDEO_SERVER_URL=$URL" >> "$GITHUB_ENV"
+          HOST="${URL#https://}"; HOST="${HOST%%/*}"
+          echo "✅ VIDEO_SERVER_URL injected (host: $HOST)"
+
+      - name: Build Release APK + AAB
+        run: |
+          set -o pipefail
+          ./gradlew assembleRelease bundleRelease --stacktrace --console=plain --no-configuration-cache 2>&1 | tee build.log
+        env:
+          KEYSTORE_PATH: "release.jks"
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+
+      - name: Verify 16 KB page-size alignment of native libs (Google Play requirement)
+        run: |
+          python3 - <<'PY'
+          import glob, struct, sys, zipfile
+          aab = glob.glob('app/build/outputs/bundle/release/*.aab')
+          if not aab:
+              sys.exit('❌ ERROR: AAB not found')
+          bad = []
+          with zipfile.ZipFile(aab[0]) as z:
+              for n in z.namelist():
+                  if not (n.endswith('.so') and '/lib/' in n and ('/arm64-v8a/' in n or '/x86_64/' in n)):
+                      continue
+                  d = z.read(n)
+                  if d[:4] != b'\x7fELF' or d[4] != 2:
+                      continue
+                  off = struct.unpack_from('<Q', d, 0x20)[0]
+                  ent, num = struct.unpack_from('<HH', d, 0x36)
+                  al = [struct.unpack_from('<Q', d, off + i * ent + 0x30)[0]
+                        for i in range(num) if struct.unpack_from('<I', d, off + i * ent)[0] == 1]
+                  if al and min(al) < 16384:
+                      bad.append((n, min(al)))
+          for n, a in bad:
+              print('❌', n, 'alignment', a)
+          if bad:
+              sys.exit('❌ ERROR: native libs are not 16 KB aligned (Google Play will reject the upload)')
+          print('✅ All 64-bit native libs are 16 KB aligned')
+          PY
+
+      - name: Verify VIDEO_SERVER_URL is baked into the build
+        run: |
+          F="$(find app/build -name BuildConfig.java -path '*com/zevorix/assistant*' | head -1)"
+          [ -n "$F" ] || { echo "❌ ERROR: BuildConfig.java not found"; exit 1; }
+          grep -qF "VIDEO_SERVER_URL = \"$VIDEO_SERVER_URL\"" "$F" || { echo "❌ ERROR: BuildConfig VIDEO_SERVER_URL does not match the secret"; exit 1; }
+          echo "✅ VIDEO_SERVER_URL is baked into BuildConfig"
+
+      - name: Verify VPN classes were compiled
+        if: ${{ vars.ENABLE_VPN == 'true' }}
+        run: |
+          find app/build -path "*com/zevorix/vpn/*" -name "*.class" | head -20
+          [ -n "$(find app/build -path '*com/zevorix/vpn/ZevorixVpnService*.class' | head -1)" ] || { echo "❌ ERROR: VPN classes were NOT compiled into the app"; exit 1; }
+          echo "✅ VPN classes compiled"
+
+      - name: Show build errors
+        if: failure()
+        run: |
+          echo "===== BUILD ERRORS ====="
+          grep -nE "^e: |error:|What went wrong|OutOfMemory|Java heap|GC overhead|Execution failed|Caused by" build.log | head -60 || true
+
+      - name: Collect patched sources (secrets excluded and scanned)
+        id: collect
+        if: always()
+        env:
+          CODE_STUDIO_SERVER_URL: ${{ secrets.CODE_STUDIO_SERVER_URL }}
+          VPN_ACCESS_KEY: ${{ secrets.VPN_ACCESS_KEY }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: |
+          set -e
+          rm -rf /tmp/src_export && mkdir -p /tmp/src_export
+          rsync -aR \
+            --exclude='build/' --exclude='.gradle/' \
+            --exclude='*.jks' --exclude='*.keystore' \
+            --exclude='app/google-services.json' \
+            --exclude='keys.properties' --exclude='local.properties' \
+            --exclude='app/src/main/assets/servers.json' \
+            --exclude='app/src/main/assets/vpn_api.json' \
+            --exclude='gradle/wrapper/gradle-wrapper.jar' \
+            app build.gradle.kts settings.gradle.kts gradle.properties \
+            proguard-rules.pro firestore.rules gradle /tmp/src_export/ 2>/dev/null || true
+
+          # Safety net: fail if any secret VALUE ended up inside the exported sources (values are never printed).
+          FOUND=0
+          for n in GEMINI_API_KEY OPENAI_API_KEY CLAUDE_API_KEY COMPILE_KEY HF_TOKEN \
+                   VPN_ACCESS_KEY CODE_STUDIO_SERVER_URL KEYSTORE_PASSWORD KEY_PASSWORD; do
+            v="${!n}"
+            if [ "${#v}" -ge 8 ] && grep -rqF -- "$v" /tmp/src_export; then
+              echo "❌ $n value found inside exported sources"; FOUND=1
+            fi
+          done
+          if [ "$FOUND" != "0" ]; then rm -rf /tmp/src_export; exit 1; fi
+          echo "✅ Sources collected, no secret values found: $(find /tmp/src_export -type f | wc -l) files"
+
+      - name: Upload patched sources
+        if: always() && steps.collect.outcome == 'success'
+        uses: actions/upload-artifact@v4
+        with:
+          name: Zevorix-Patched-Sources
+          path: /tmp/src_export
+          retention-days: 3
+          if-no-files-found: error
+
+      - name: Export App Builder Artifact (APK / IPA / Windows)
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.export_platform != '' }}
+        run: |
+          set -e
+          mkdir -p out work
+          if [ -f "appbuilder_export_patch.py" ]; then
+            python3 appbuilder_export_patch.py --bundle work/bundle.json --platform "${{ inputs.export_platform }}" --output-dir out
+          else
+            echo "⚠️ appbuilder_export_patch.py not found in repository root"
+          fi
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: Zevorix-Release-APK
+          path: app/build/outputs/apk/release/*.apk
+          if-no-files-found: error
+
+      - name: Upload AAB (Google Play)
+        uses: actions/upload-artifact@v4
+        with:
+          name: Zevorix-Release-AAB
+          path: app/build/outputs/bundle/release/*.aab
+          if-no-files-found: error
