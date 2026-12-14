@@ -51216,70 +51216,67 @@ print(">> MISTRAL MODERATION 2 V1 applied: provider Mistral / model mistral-mode
 
 
 # ==============================================================================
-# SAMBANOVA V1 (2026-12-10)
-# Adds provider "SambaNova" (SambaCloud, free account) to the model list. The backend (index.js, provider "sambanova")
-# reads the key from SAMBANOVA_API_KEY. Models: gpt-oss-120b, MiniMax-M3.1-Flash, gemma-4-31B-it, GLM-5.3.
-# ==============================================================================
-_SN_MODELS = '"gpt-oss-120b", "MiniMax-M3.1-Flash", "gemma-4-31B-it", "GLM-5.3"'
-_mon_replace(_MM_DATA,
-    '    MISTRAL("Mistral", "mistral-moderation-2603")\n',
-    '    MISTRAL("Mistral", "mistral-moderation-2603"),\n'
-    '    SAMBANOVA("SambaNova", "gpt-oss-120b")\n')
-_mon_replace(_MM_DATA,
-    '        AiProvider.MISTRAL -> listOf("mistral-moderation-2603")\n',
-    '        AiProvider.MISTRAL -> listOf("mistral-moderation-2603")\n'
-    '        AiProvider.SAMBANOVA -> listOf(' + _SN_MODELS + ')\n')
-_mon_replace(_MM_SHEET,
-    '        AiProvider.MISTRAL -> Color(0xFFFA520F)\n',
-    '        AiProvider.MISTRAL -> Color(0xFFFA520F)\n'
-    '        AiProvider.SAMBANOVA -> Color(0xFFEE7624)\n')
-_mon_replace(_MM_SHEET,
-    '        AiProvider.MISTRAL -> language.tr("Mistral Moderation 2: يفحص النص ويكشف المحتوى المخالف ومحاولات كسر الحماية.", "Mistral Moderation 2: checks text for unsafe content and jailbreak attempts.")\n',
-    '        AiProvider.MISTRAL -> language.tr("Mistral Moderation 2: يفحص النص ويكشف المحتوى المخالف ومحاولات كسر الحماية.", "Mistral Moderation 2: checks text for unsafe content and jailbreak attempts.")\n'
-    '        AiProvider.SAMBANOVA -> language.tr("سرعة عالية جداً، نماذج مجانية من SambaNova.", "Very fast free models from SambaNova.")\n')
-_mon_replace(_MM_PICKER,
-    '                            (provider == AiProvider.MISTRAL)\n',
-    '                            (provider == AiProvider.MISTRAL) ||\n'
-    '                            (provider == AiProvider.SAMBANOVA)\n')
-# Free provider: when selected, fallback stays inside free-capable engines (never a paid one).
-_mon_replace(_MM_CHAT,
-    '            selected == AiProvider.OPENROUTER -> listOf(AiProvider.OPENROUTER, AiProvider.GEMINI)\n',
-    '            selected == AiProvider.OPENROUTER -> listOf(AiProvider.OPENROUTER, AiProvider.GEMINI)\n'
-    '            selected == AiProvider.SAMBANOVA -> listOf(AiProvider.SAMBANOVA, AiProvider.GEMINI)\n')
-print(">> SAMBANOVA V1 applied: provider SambaNova (4 free models) added to the model list; fallback limited to free engines.")
-
-
-# ==============================================================================
 # CLOUDFLARE V1 (2026-12-10)
 # Adds provider "Cloudflare" (Workers AI) to the model list. The backend (index.js, provider "cloudflare") needs
 # CLOUDFLARE_API_KEY and CLOUDFLARE_ACCOUNT_ID. Models: gpt-oss-120b / gpt-oss-20b, GLM-4.7-Flash, Llama 4 Scout, Llama 3.1 8B.
 # ==============================================================================
 _CF_MODELS = '"@cf/openai/gpt-oss-120b", "@cf/openai/gpt-oss-20b", "@cf/zai-org/glm-4.7-flash", "@cf/meta/llama-4-scout-17b-16e-instruct", "@cf/meta/llama-3.1-8b-instruct", "@cf/qwen/qwen3.8-27b"'
 _mon_replace(_MM_DATA,
-    '    SAMBANOVA("SambaNova", "gpt-oss-120b")\n',
-    '    SAMBANOVA("SambaNova", "gpt-oss-120b"),\n'
+    '    MISTRAL("Mistral", "mistral-moderation-2603")\n',
+    '    MISTRAL("Mistral", "mistral-moderation-2603"),\n'
     '    CLOUDFLARE("Cloudflare", "@cf/openai/gpt-oss-120b")\n')
 _mon_replace(_MM_DATA,
-    '        AiProvider.SAMBANOVA -> listOf(' + _SN_MODELS + ')\n',
-    '        AiProvider.SAMBANOVA -> listOf(' + _SN_MODELS + ')\n'
+    '        AiProvider.MISTRAL -> listOf("mistral-moderation-2603")\n',
+    '        AiProvider.MISTRAL -> listOf("mistral-moderation-2603")\n'
     '        AiProvider.CLOUDFLARE -> listOf(' + _CF_MODELS + ')\n')
 _mon_replace(_MM_SHEET,
-    '        AiProvider.SAMBANOVA -> Color(0xFFEE7624)\n',
-    '        AiProvider.SAMBANOVA -> Color(0xFFEE7624)\n'
+    '        AiProvider.MISTRAL -> Color(0xFFFA520F)\n',
+    '        AiProvider.MISTRAL -> Color(0xFFFA520F)\n'
     '        AiProvider.CLOUDFLARE -> Color(0xFFF6821F)\n')
 _mon_replace(_MM_SHEET,
-    '        AiProvider.SAMBANOVA -> language.tr("سرعة عالية جداً، نماذج مجانية من SambaNova.", "Very fast free models from SambaNova.")\n',
-    '        AiProvider.SAMBANOVA -> language.tr("سرعة عالية جداً، نماذج مجانية من SambaNova.", "Very fast free models from SambaNova.")\n'
+    '        AiProvider.MISTRAL -> language.tr("Mistral Moderation 2: يفحص النص ويكشف المحتوى المخالف ومحاولات كسر الحماية.", "Mistral Moderation 2: checks text for unsafe content and jailbreak attempts.")\n',
+    '        AiProvider.MISTRAL -> language.tr("Mistral Moderation 2: يفحص النص ويكشف المحتوى المخالف ومحاولات كسر الحماية.", "Mistral Moderation 2: checks text for unsafe content and jailbreak attempts.")\n'
     '        AiProvider.CLOUDFLARE -> language.tr("نماذج مفتوحة المصدر على شبكة Cloudflare Workers AI (حصة يومية مجانية).", "Open models on Cloudflare Workers AI (free daily allowance).")\n')
 _mon_replace(_MM_PICKER,
-    '                            (provider == AiProvider.SAMBANOVA)\n',
-    '                            (provider == AiProvider.SAMBANOVA) ||\n'
+    '                            (provider == AiProvider.MISTRAL)\n',
+    '                            (provider == AiProvider.MISTRAL) ||\n'
     '                            (provider == AiProvider.CLOUDFLARE)\n')
 _mon_replace(_MM_CHAT,
-    '            selected == AiProvider.SAMBANOVA -> listOf(AiProvider.SAMBANOVA, AiProvider.GEMINI)\n',
-    '            selected == AiProvider.SAMBANOVA -> listOf(AiProvider.SAMBANOVA, AiProvider.GEMINI)\n'
+    '            selected == AiProvider.OPENROUTER -> listOf(AiProvider.OPENROUTER, AiProvider.GEMINI)\n',
+    '            selected == AiProvider.OPENROUTER -> listOf(AiProvider.OPENROUTER, AiProvider.GEMINI)\n'
     '            selected == AiProvider.CLOUDFLARE -> listOf(AiProvider.CLOUDFLARE, AiProvider.GEMINI)\n')
 print(">> CLOUDFLARE V1 applied: provider Cloudflare (5 Workers AI models) added to the model list; fallback limited to free engines.")
+
+
+# ==============================================================================
+# GROQ V1
+# Adds provider "Groq" (free plan) to the model list. The backend (index.js, provider "groq") reads GROQ_API_KEY.
+# ==============================================================================
+_GQ_MODELS = '"openai/gpt-oss-120b", "openai/gpt-oss-20b", "qwen/qwen3.8-27b"'
+_mon_replace(_MM_DATA,
+    '    CLOUDFLARE("Cloudflare", "@cf/openai/gpt-oss-120b")\n',
+    '    CLOUDFLARE("Cloudflare", "@cf/openai/gpt-oss-120b"),\n'
+    '    GROQ("Groq", "openai/gpt-oss-120b")\n')
+_mon_replace(_MM_DATA,
+    '        AiProvider.CLOUDFLARE -> listOf(' + _CF_MODELS + ')\n',
+    '        AiProvider.CLOUDFLARE -> listOf(' + _CF_MODELS + ')\n'
+    '        AiProvider.GROQ -> listOf(' + _GQ_MODELS + ')\n')
+_mon_replace(_MM_SHEET,
+    '        AiProvider.CLOUDFLARE -> Color(0xFFF6821F)\n',
+    '        AiProvider.CLOUDFLARE -> Color(0xFFF6821F)\n'
+    '        AiProvider.GROQ -> Color(0xFFF55036)\n')
+_GQ_TAG = '        AiProvider.CLOUDFLARE -> language.tr("نماذج مفتوحة المصدر على شبكة Cloudflare Workers AI (حصة يومية مجانية).", "Open models on Cloudflare Workers AI (free daily allowance).")\n'
+_mon_replace(_MM_SHEET, _GQ_TAG,
+    _GQ_TAG + '        AiProvider.GROQ -> language.tr("ردود سريعة جداً من Groq (حصة يومية مجانية).", "Very fast replies from Groq (free daily allowance).")\n')
+_mon_replace(_MM_PICKER,
+    '                            (provider == AiProvider.CLOUDFLARE)\n',
+    '                            (provider == AiProvider.CLOUDFLARE) ||\n'
+    '                            (provider == AiProvider.GROQ)\n')
+_mon_replace(_MM_CHAT,
+    '            selected == AiProvider.CLOUDFLARE -> listOf(AiProvider.CLOUDFLARE, AiProvider.GEMINI)\n',
+    '            selected == AiProvider.CLOUDFLARE -> listOf(AiProvider.CLOUDFLARE, AiProvider.GEMINI)\n'
+    '            selected == AiProvider.GROQ -> listOf(AiProvider.GROQ, AiProvider.GEMINI)\n')
+print(">> GROQ V1 applied: provider Groq (3 models) added to the model list; fallback limited to free engines.")
 
 
 # ==============================================================================
