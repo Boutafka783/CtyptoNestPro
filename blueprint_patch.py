@@ -5,7 +5,15 @@ import tempfile
 import json
 import math
 
-# Flight Lab single-file patch revision: 58.0
+# Flight Lab single-file patch revision: 81.0
+# V81 adds 2D Hashin ply failure indices, a three-block flight-spectrum Basquin/Miner screen, and an explicitly user-input interlaminar traction initiation screen; it does not solve cohesive crack growth.
+# V80 couples a symmetric balanced composite laminate ABD constitutive matrix into the wing-box shell stiffness for upper/lower skins, adds ply-level Basquin/Miner constant-amplitude fatigue screening, and retains V79 post-processing.
+# V69 adds a reduced global transverse buckling eigen-indicator driven by recovered upper-skin compression from the shell FEM solution; full 6-DOF shell buckling remains outside scope.
+# V64 adds a parametric thin-walled wing-box shell-panel engineering lab: closed-cell Bredt-Batho torsion, twist, shear-flow recovery, skin/web plate-buckling screens, panel interaction and a rib/spar/skin mesh visualization. It is a validated-formula screening model, not a general 3D shell FEM solver.
+# V63 adds a mesh-based Euler-Bernoulli aircraft wing/fuselage beam FEM solver with global stiffness assembly, distributed and tip loads, stress/deflection recovery, equilibrium and energy checks.
+# V62 adds exploded aircraft assemblies, internal wing spars/ribs, material selection and a transparent preliminary wing-root stress screening model.
+# V61 adds a parametric 3D aircraft CAD-style concept designer with editable fuselage, wing, tail, nacelle, cockpit, windows, landing gear and control surfaces.
+# V60 adds an interactive finite-wing aerodynamic performance model and a parametric aircraft planform designer with geometry checks.
 # V58 links the propeller lab to the current design (diameter, pitch, blades, estimated rpm from catalog thrust, shaft-vs-electrical power check).
 # V57 adds a propeller blade-element-momentum (BEMT) lab: thrust, torque, power, efficiency, CT/CP vs advance ratio J, static figure of merit, with Prandtl tip/hub loss (educational simulation only).
 # V56 adds ground effect (reduced induced drag and slightly higher lift near the surface) with a HUD readout.
@@ -527,7 +535,7 @@ def apply_patch_transactionally(outputs, manifest_path, activity_name):
 
 preflight_project()
 
-print(">> Applying Flight Lab V58 (propeller BEMT lab linked to the current design; cockpit, runway and all previous labs retained)...")
+print(">> Applying Flight Lab V81 (composite ABD + Hashin + flight-spectrum fatigue screen; all previous V22-V80 labs retained)...")
 
 # ---------------------------------------------------------------------------
 # 1) flight_sim.html  (Advanced Engineering Suite)
@@ -548,7 +556,39 @@ html_content = r'''<!DOCTYPE html>
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
 <title>مختبر هندسة الطيران</title>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js" onerror="window.__flightThreeMissing=true"></script>
-<style>#flight-three-warning{display:none;position:fixed;inset:12px 12px auto;z-index:99999;background:#3b1d18;color:#fff;border:1px solid #ff8b65;border-radius:12px;padding:12px;line-height:1.7;font-size:14px}</style>
+<style>#flight-three-warning{display:none;position:fixed;inset:12px 12px auto;z-index:99999;background:#3b1d18;color:#fff;border:1px solid #ff8b65;border-radius:12px;padding:12px;line-height:1.7;font-size:14px}
+#aircraft-gallery{margin:12px 0;padding:14px;background:rgba(9,22,38,.96);border:1px solid #31516d;border-radius:16px;color:#eaf4ff}
+#aircraft-gallery[hidden]{display:none!important}
+.ag-head{display:flex;align-items:flex-start;justify-content:space-between;gap:12px;flex-wrap:wrap}.ag-head h2{margin:0 0 5px;font-size:20px}.ag-head p{margin:0;color:#a9bfd2;font-size:13px}
+.ag-close,.ag-tabs button,.ag-launch{border:1px solid #45647f;border-radius:10px;padding:9px 12px;background:#142a40;color:#eaf4ff;font-weight:700;cursor:pointer}
+.ag-launch{display:block;width:100%;margin:10px 0;background:linear-gradient(110deg,#123b5c,#174b61);border-color:#4387a8;font-size:15px}
+.ag-tabs{display:flex;gap:8px;flex-wrap:wrap;margin:14px 0}.ag-tabs button.active{background:#17618a;border-color:#55c5ed;box-shadow:0 0 0 1px #55c5ed inset}
+.ag-view{position:relative;overflow:hidden;border-radius:13px;border:1px solid #304a63;background:radial-gradient(ellipse at 50% 35%,#1b3851,#071321 72%);min-height:260px}
+#ag-stage{height:340px;touch-action:none}#ag-stage canvas{display:block;width:100%;height:100%;outline:none}.ag-loading{padding:120px 10px;text-align:center;color:#b8ccdc}
+.ag-hint{text-align:center;font-size:11px;color:#a9bfd2;padding:7px;background:#071321aa}
+.ag-info{padding:10px 2px 0}.ag-info h3{margin:0 0 5px}.ag-info p{margin:0;color:#c1d2e1;font-size:13px}.ag-specs{display:flex;gap:7px;flex-wrap:wrap;margin-top:10px}.ag-specs span{font-size:11px;border:1px solid #38536b;border-radius:20px;padding:5px 9px;background:#102338;color:#dceeff}
+#ag-custom-controls{display:none;margin:12px 0;padding:12px;border:1px solid #36536d;border-radius:12px;background:#0b1b2b}
+#ag-custom-controls.active{display:block}
+#ag-structure-controls{display:none;margin:10px 0 0;padding:11px;border:1px solid #3b5c77;border-radius:11px;background:#0b1b2b}
+#ag-structure-controls.active{display:block}
+.ag-toggle-row{display:flex;gap:12px;flex-wrap:wrap;margin:8px 0;color:#dceeff;font-size:12px}
+.ag-toggle-row label{display:flex;align-items:center;gap:6px}
+.ag-toggle-row input{accent-color:#35d0ff}
+.ag-analysis-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:9px;margin-top:8px}
+.ag-analysis-grid label{display:grid;gap:5px;font-size:12px;color:#dceeff}
+.ag-analysis-grid input,.ag-analysis-grid select{width:100%;accent-color:#35d0ff;background:#102338;color:#eaf4ff;border:1px solid #45647f;border-radius:7px;padding:6px}
+#ag-structure-report{margin-top:9px;padding:9px;border-radius:9px;background:#071321;color:#cfe6f7;font-size:12px;line-height:1.65}
+#ag-structure-report strong{color:#6bd8ff}
+@media(max-width:520px){.ag-analysis-grid{grid-template-columns:1fr}}
+.ag-param-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+.ag-param{display:grid;grid-template-columns:1fr auto;gap:4px 8px;align-items:center;font-size:12px;color:#dceeff}
+.ag-param input{grid-column:1/3;width:100%;accent-color:#35d0ff}
+.ag-param output{color:#6bd8ff;font-variant-numeric:tabular-nums}
+.ag-custom-note{font-size:11px;color:#9fb6ca;line-height:1.6;margin:8px 0}
+.ag-dim-table{width:100%;border-collapse:collapse;font-size:12px;margin-top:8px}.ag-dim-table td{padding:6px;border-bottom:1px solid #294158}
+@media(max-width:520px){.ag-param-grid{grid-template-columns:1fr}}
+@media(max-width:600px){#ag-stage{height:270px}.ag-head h2{font-size:17px}.ag-tabs button{flex:1 1 42%;font-size:12px}}
+</style>
 <style>
 :root{--bg:#0a0f18;--panel:rgba(13,21,34,.95);--border:rgba(53,208,255,.4);--text:#e8edf5;--accent:#35d0ff;--orange:#ff9f1c;--warn:#ff5555;--good:#00ff88}
 *{box-sizing:border-box}
@@ -714,6 +754,52 @@ body.flight-pro-open #flight-pro-panel{display:flex;flex-direction:column}
   التكلفة: <span class="val" id="hud-cost">0</span>$
 </div>
 
+<section id="aircraft-gallery" class="panel" aria-label="معرض نماذج الطائرات" hidden>
+  <div class="ag-head"><div><h2>✈️ معرض نماذج الطائرات ثلاثي الأبعاد</h2><p>اختر نموذجاً لمعاينته وتدويره وتكبيره. النماذج تعليمية تخطيطية وليست ملفات CAD أو نماذج تصنيع.</p></div><button type="button" id="ag-close" class="ag-close">إخفاء المعرض ✕</button></div>
+  <div class="ag-tabs" role="group" aria-label="اختيار نوع الطائرة">
+    <button type="button" data-ag-model="helicopter" class="active">🚁 مروحية</button>
+    <button type="button" data-ag-model="f35">✈️ مقاتلة شبحية F-35</button>
+    <button type="button" data-ag-model="airliner">🛫 طائرة تجارية</button>
+    <button type="button" data-ag-model="jet">🛩️ طائرة نفاثة</button>
+    <button type="button" data-ag-model="custom">🧩 المصمم التفصيلي V61</button>
+  </div>
+  <div class="ag-view"><div id="ag-stage"><div class="ag-loading">جارٍ تجهيز النموذج ثلاثي الأبعاد…</div></div><div class="ag-hint">اسحب لتدوير النموذج · استخدم عجلـة الفأرة للتكبير والتصغير</div></div>
+  <div id="ag-custom-controls">
+    <strong>🧩 هندسة الطائرة القابلة للتعديل</strong>
+    <p class="ag-custom-note">غيّر الأبعاد لمشاهدة إعادة بناء النموذج ثلاثي الأبعاد فوراً. الأبعاد بوحدات مترية، والهندسة تمثيل CAD تعليمي مفاهيمي وليست رسماً تصنيعياً معتمداً.</p>
+    <div class="ag-param-grid">
+      <label class="ag-param">باع الجناح الكلي <output id="ag-span-v">12.0 m</output><input id="ag-span" type="range" min="6" max="22" step="0.2" value="12"></label>
+      <label class="ag-param">طول جسم الطائرة <output id="ag-length-v">10.0 m</output><input id="ag-length" type="range" min="6" max="22" step="0.2" value="10"></label>
+      <label class="ag-param">وتر الجذر <output id="ag-root-v">2.0 m</output><input id="ag-root" type="range" min="1" max="4.5" step="0.05" value="2"></label>
+      <label class="ag-param">وتر الطرف <output id="ag-tip-v">0.9 m</output><input id="ag-tip" type="range" min="0.4" max="2.5" step="0.05" value="0.9"></label>
+      <label class="ag-param">سهم الجناح <output id="ag-sweep-v">22°</output><input id="ag-sweep" type="range" min="-5" max="45" step="1" value="22"></label>
+      <label class="ag-param">عدد المحركات <output id="ag-engines-v">2</output><input id="ag-engines" type="range" min="1" max="4" step="1" value="2"></label>
+      <label class="ag-param">امتداد الذيل الأفقي <output id="ag-tail-v">4.0 m</output><input id="ag-tail" type="range" min="2" max="8" step="0.2" value="4"></label>
+      <label class="ag-param">ارتفاع الذيل العمودي <output id="ag-fin-v">1.8 m</output><input id="ag-fin" type="range" min="0.8" max="3.5" step="0.1" value="1.8"></label>
+      <label class="ag-param">كتلة الطائرة التصميمية <output id="ag-mass-v">1800 kg</output><input id="ag-mass" type="range" min="300" max="80000" step="100" value="1800"></label>
+    </div>
+    <div id="ag-custom-metrics"></div>
+    <div id="ag-structure-controls">
+      <strong>🏗️ التفكيك الداخلي والتحليل الإنشائي الأولي</strong>
+      <p class="ag-custom-note">اعرض العوارض الرئيسية وأضلاع الجناح، وافصل الأسطح عن البدن بصرياً. تقدير الإجهاد أدناه نموذج كابولي مبسط لجذر الجناح، وليس FEA ولا شهادة صلاحية طيران.</p>
+      <div class="ag-toggle-row">
+        <label><input type="checkbox" id="ag-exploded"> عرض تفكيكي للأجزاء</label>
+        <label><input type="checkbox" id="ag-show-structure" checked> إظهار العوارض والأضلاع</label>
+      </div>
+      <div class="ag-analysis-grid">
+        <label>مادة عارضة الجناح
+          <select id="ag-material"><option value="aluminum">ألمنيوم 2024-T3 (مرجعي)</option><option value="carbon">مركّب كربوني (قيمة افتراضية)</option><option value="steel">فولاذ إنشائي (مرجعي)</option></select>
+        </label>
+        <label>معامل الحمل n: <output id="ag-load-v">2.5 g</output>
+          <input id="ag-load" type="range" min="1" max="5" step="0.1" value="2.5">
+        </label>
+      </div>
+      <div id="ag-structure-report" aria-live="polite"></div>
+    </div>
+  </div>
+  <div class="ag-info" aria-live="polite"><h3 id="ag-title">مروحية متعددة الاستخدام</h3><p id="ag-description">دوار رئيسي ودوار ذيل وجسم مروحية مع قمرة قيادة.</p><div id="ag-specs" class="ag-specs"></div></div>
+</section>
+<button type="button" id="aircraft-gallery-launch" class="ag-launch" aria-expanded="false">✈️ عرض نماذج الطائرات ثلاثية الأبعاد</button>
 <div id="builder-panel" class="panel"></div>
 <div id="checks" class="panel"></div>
 
@@ -953,7 +1039,7 @@ const PARTS_HV = {
     hr30:{n:'دوار 3.0 م (3 شفرات)', D:3.0, w:5200, c:1250, d:'أعلى كفاءة وأقل استهلاكاً في التحويم، لكنه كبير وثقيل ويحتاج عموداً أقوى ومساحة واسعة.'}
   }
 };
-const SLOTS = [['frame','الهيكل'],['wing','الجناح'],['tail','الذيل'],['battery','البطارية'],['motor','المحرك'],
+const SLOTS = window.SLOTS = [['frame','الهيكل'],['wing','الجناح'],['tail','الذيل'],['battery','البطارية'],['motor','المحرك'],
   ['prop','المروحة'],['esc','متحكم السرعة ESC'],['servo','السيرفو'],['fc','متحكم الطيران'],['rc','التحكم عن بعد'],['cam','الكاميرا'],['chute','المظلة الاحتياطية'],['vtol','رفع عمودي (VTOL)']];
 
 /* ======================= واجهة البناء ======================= */
@@ -3587,7 +3673,8 @@ loop();
 <section id="flight-pro-panel" aria-label="المركز الهندسي المتقدم">
  <header id="flight-pro-head"><div><strong>FLIGHT ENGINEERING SUITE</strong><br><small>تحليل وتصميم واختبار — نماذج تعليمية قابلة للتعديل</small></div><button id="flight-pro-close" type="button">إغلاق ✕</button></header>
  <nav id="flight-pro-tabs">
-  <button class="active" data-pro-tab="aero">🌬️ الديناميكا</button><button data-pro-tab="trim_stability">🧭 الاتزان الطولي ومشتقاته</button><button data-pro-tab="sixdof">🛩️ محاكي 6-DOF</button><button data-pro-tab="autopilot">🎛️ الطيار الآلي والرياح</button><button data-pro-tab="runway">🛬 أداء الإقلاع والهبوط</button><button data-pro-tab="cockpit">🧭 قمرة القيادة الافتراضية</button><button data-pro-tab="wing">🪽 الجناح</button><button data-pro-tab="power">⚡ الدفع والطاقة</button><button data-pro-tab="stability">🎯 الاتزان</button><button data-pro-tab="envelope">📉 غلاف المناورة V-n</button><button data-pro-tab="structure">🏗️ الهيكل</button><button data-pro-tab="strength">🧮 الإجهادات المركبة</button><button data-pro-tab="vibration">〰️ الاهتزازات والرنين</button><button data-pro-tab="turbojet">🔥 الدورة الحرارية والمحرك النفاث</button><button data-pro-tab="compressible">💨 الجريان الانضغاطي والصدمات</button><button data-pro-tab="thermal">🌡️ انتقال الحرارة والتبريد</button><button data-pro-tab="control">🎮 أنظمة التحكم بالطيران</button><button data-pro-tab="navins">🛰️ الملاحة GPS + INS</button><button data-pro-tab="radio">📡 الاتصالات والوصلة الراديوية</button><button data-pro-tab="satellite">🛰️ المدارات والاتصالات الفضائية</button><button data-pro-tab="uav">🚁 تصميم UAV متعددة الدوارات</button><button data-pro-tab="electric">🔋 الطائرات الكهربائية والهجينة</button><button data-pro-tab="seaplane">🌊 الطائرات المائية والبرمائيات</button><button data-pro-tab="turbojet_advanced">🚀 المحرك النفاث المتقدم</button><button data-pro-tab="helicopter">🚁 تصميم المروحيات</button><button data-pro-tab="cfd2d">🧪 مختبر CFD ثنائي الأبعاد</button><button data-pro-tab="fea_beam">🧩 مختبر FEA للعوارض</button><button data-pro-tab="fea_plate">🧱 مختبر FEA ثنائي الأبعاد</button><button data-pro-tab="composite">🧵 المواد المركبة والصفائح</button><button data-pro-tab="mdof">📈 الاهتزازات متعددة الدرجات MDOF</button><button data-pro-tab="fatigue">🛡️ الانبعاج والتعب</button><button data-pro-tab="aeroelastic">🪽 الديناميكا الهوائية المرنة</button><button data-pro-tab="truss">🏗️ الهياكل الشبكية والإطارات</button><button data-pro-tab="shell_panel">🧱 ألواح وقشور الطائرات</button><button data-pro-tab="shell_cylinder">🛩️ القشرة الأسطوانية المنحنية</button><button data-pro-tab="shell_axisym_fea">🧮 FEA محوري للقشرة</button><button data-pro-tab="shell_cylinder_bending_fea">🧱 FEA القشرة مع الانحناء</button><button data-pro-tab="shell_nonaxisym_fea">🌐 FEA قشرة غير محورية</button><button data-pro-tab="shell_bending_grid_fea">🌀 FEA انحناء القشرة الشبكي</button><button data-pro-tab="shell_facet_fea">🧩 استعادة إجهادات القشرة V37</button><button data-pro-tab="shell_verify_v36">🧪 تحقق وتقارب القشور V36</button><button data-pro-tab="shell_mesh_audit_v38">📐 تدقيق شبكة القشرة V38</button><button data-pro-tab="shell_shear_audit_v39">🧭 فحص القص والقفل V39</button><button data-pro-tab="shell_mitc4_audit_v42">🧪 تحقق MITC4 وتقارب الشبكة V42</button><button data-pro-tab="shell_mitc4_audit_v43">⚖️ اتزان وطاقة وإجهادات MITC4 V43</button><button data-pro-tab="shell_mitc4_navier_v47">📊 مقارنة MITC4 مع Navier V47</button><button data-pro-tab="shell_mitc4_convergence_v46">📐 تقارب MITC4 الشبكي V46</button><button data-pro-tab="shell_mitc4_stress_v45">🧪 إجهادات MITC4 والتحقق V45</button><button data-pro-tab="shell_mitc4_fea_v44">🧮 MITC4: ارتكازات وأحمال V44</button><button data-pro-tab="shell_mitc4_fea_v41">🧮 محلل صفيحة MITC4 الشبكي V41</button><button data-pro-tab="shell_mitc4_v40">🧩 عنصر MITC4 واختبارات Patch V40</button><button data-pro-tab="propeller">🌀 مراوح BEMT</button><button data-pro-tab="mission">🧭 المهمة</button><button data-pro-tab="atmos">🌍 الغلاف الجوي</button><button data-pro-tab="library">📚 قاعدة البيانات</button>
+  <button data-pro-tab="shell_mitc4_flat_shell_v70">🧩 قشرة رباعية MITC4 بست درجات حرية V70</button><button data-pro-tab="wingbox_mitc4_v71">🛩️ صندوق جناح مركب ABD وفشل الطبقات — V81</button><button data-pro-tab="wingbox_shell_fem_v65">🧩 محلل القشرة ثلاثي الأبعاد V69</button>
+  <button data-pro-tab="wingbox_shell_v64">🧱 قشور صندوق الجناح V64</button>    <button data-pro-tab="airframe_fem_v63">🧩 محلل FEM للجناح والبدن V63</button>  <button data-pro-tab="aero_design_v60">🌪️ محاكاة هوائية V60</button><button data-pro-tab="aircraft_design_v60">📐 المصمم الهندسي V60</button>  <button class="active" data-pro-tab="aero">🌬️ الديناميكا</button><button data-pro-tab="trim_stability">🧭 الاتزان الطولي ومشتقاته</button><button data-pro-tab="sixdof">🛩️ محاكي 6-DOF</button><button data-pro-tab="autopilot">🎛️ الطيار الآلي والرياح</button><button data-pro-tab="runway">🛬 أداء الإقلاع والهبوط</button><button data-pro-tab="cockpit">🧭 قمرة القيادة الافتراضية</button><button data-pro-tab="wing">🪽 الجناح</button><button data-pro-tab="power">⚡ الدفع والطاقة</button><button data-pro-tab="stability">🎯 الاتزان</button><button data-pro-tab="envelope">📉 غلاف المناورة V-n</button><button data-pro-tab="structure">🏗️ الهيكل</button><button data-pro-tab="strength">🧮 الإجهادات المركبة</button><button data-pro-tab="vibration">〰️ الاهتزازات والرنين</button><button data-pro-tab="turbojet">🔥 الدورة الحرارية والمحرك النفاث</button><button data-pro-tab="compressible">💨 الجريان الانضغاطي والصدمات</button><button data-pro-tab="thermal">🌡️ انتقال الحرارة والتبريد</button><button data-pro-tab="control">🎮 أنظمة التحكم بالطيران</button><button data-pro-tab="navins">🛰️ الملاحة GPS + INS</button><button data-pro-tab="radio">📡 الاتصالات والوصلة الراديوية</button><button data-pro-tab="satellite">🛰️ المدارات والاتصالات الفضائية</button><button data-pro-tab="uav">🚁 تصميم UAV متعددة الدوارات</button><button data-pro-tab="electric">🔋 الطائرات الكهربائية والهجينة</button><button data-pro-tab="seaplane">🌊 الطائرات المائية والبرمائيات</button><button data-pro-tab="turbojet_advanced">🚀 المحرك النفاث المتقدم</button><button data-pro-tab="helicopter">🚁 تصميم المروحيات</button><button data-pro-tab="cfd2d">🧪 مختبر CFD ثنائي الأبعاد</button><button data-pro-tab="fea_beam">🧩 مختبر FEA للعوارض</button><button data-pro-tab="fea_plate">🧱 مختبر FEA ثنائي الأبعاد</button><button data-pro-tab="composite">🧵 المواد المركبة والصفائح</button><button data-pro-tab="mdof">📈 الاهتزازات متعددة الدرجات MDOF</button><button data-pro-tab="fatigue">🛡️ الانبعاج والتعب</button><button data-pro-tab="aeroelastic">🪽 الديناميكا الهوائية المرنة</button><button data-pro-tab="truss">🏗️ الهياكل الشبكية والإطارات</button><button data-pro-tab="shell_panel">🧱 ألواح وقشور الطائرات</button><button data-pro-tab="shell_cylinder">🛩️ القشرة الأسطوانية المنحنية</button><button data-pro-tab="shell_axisym_fea">🧮 FEA محوري للقشرة</button><button data-pro-tab="shell_cylinder_bending_fea">🧱 FEA القشرة مع الانحناء</button><button data-pro-tab="shell_nonaxisym_fea">🌐 FEA قشرة غير محورية</button><button data-pro-tab="shell_bending_grid_fea">🌀 FEA انحناء القشرة الشبكي</button><button data-pro-tab="shell_facet_fea">🧩 استعادة إجهادات القشرة V37</button><button data-pro-tab="shell_verify_v36">🧪 تحقق وتقارب القشور V36</button><button data-pro-tab="shell_mesh_audit_v38">📐 تدقيق شبكة القشرة V38</button><button data-pro-tab="shell_shear_audit_v39">🧭 فحص القص والقفل V39</button><button data-pro-tab="shell_mitc4_audit_v42">🧪 تحقق MITC4 وتقارب الشبكة V42</button><button data-pro-tab="shell_mitc4_audit_v43">⚖️ اتزان وطاقة وإجهادات MITC4 V43</button><button data-pro-tab="shell_mitc4_navier_v47">📊 مقارنة MITC4 مع Navier V47</button><button data-pro-tab="shell_mitc4_convergence_v46">📐 تقارب MITC4 الشبكي V46</button><button data-pro-tab="shell_mitc4_stress_v45">🧪 إجهادات MITC4 والتحقق V45</button><button data-pro-tab="shell_mitc4_fea_v44">🧮 MITC4: ارتكازات وأحمال V44</button><button data-pro-tab="shell_mitc4_fea_v41">🧮 محلل صفيحة MITC4 الشبكي V41</button><button data-pro-tab="shell_mitc4_v40">🧩 عنصر MITC4 واختبارات Patch V40</button><button data-pro-tab="propeller">🌀 مراوح BEMT</button><button data-pro-tab="mission">🧭 المهمة</button><button data-pro-tab="atmos">🌍 الغلاف الجوي</button><button data-pro-tab="library">📚 قاعدة البيانات</button>
  </nav><div id="flight-pro-body"></div>
 </section>
 
@@ -3596,8 +3683,295 @@ loop();
 'use strict';
 const $=id=>document.getElementById(id), num=(id,d)=>{const e=$(id);const n=e?Number(e.value):d;return Number.isFinite(n)?n:d};
 const fmt=(n,d=2)=>Number.isFinite(n)?n.toLocaleString('en-US',{maximumFractionDigits:d}):'—';
+function bindWingboxViewer(){
+ const root=$('wingbox-viewer-v77'),canvas=$('wingbox-webgl-v77');if(!root||!canvas||root.dataset.bound==='1')return;root.dataset.bound='1';
+ const readout=$('wingbox-readout-v77'),gl=canvas.getContext('webgl',{antialias:true,alpha:false,depth:true,preserveDrawingBuffer:false});
+ if(!gl){if(readout)readout.textContent='WebGL غير متاح في هذا المتصفح؛ جرّب تحديث المتصفح أو تفعيل تسريع الرسوميات.';return;}
+ const vs=`attribute vec3 aPosition;attribute vec3 aColor;attribute vec3 aDisp;uniform mat4 uMVP;uniform float uDeform;varying vec3 vColor;varying vec3 vLocal;void main(){vec3 p=aPosition+aDisp*uDeform;gl_Position=uMVP*vec4(p,1.0);vColor=aColor;vLocal=p;}`;
+ const fs=`precision mediump float;varying vec3 vColor;varying vec3 vLocal;uniform float uSectionEnabled;uniform float uSectionX;void main(){if(uSectionEnabled>0.5&&vLocal.x>uSectionX)discard;gl_FragColor=vec4(vColor,1.0);}`;
+ function shader(type,code){const sh=gl.createShader(type);gl.shaderSource(sh,code);gl.compileShader(sh);if(!gl.getShaderParameter(sh,gl.COMPILE_STATUS))throw new Error(gl.getShaderInfoLog(sh)||'shader compile');return sh;}
+ let program;try{program=gl.createProgram();gl.attachShader(program,shader(gl.VERTEX_SHADER,vs));gl.attachShader(program,shader(gl.FRAGMENT_SHADER,fs));gl.linkProgram(program);if(!gl.getProgramParameter(program,gl.LINK_STATUS))throw new Error(gl.getProgramInfoLog(program)||'program link');}catch(err){if(readout)readout.textContent='تعذر تشغيل عارض WebGL: '+err.message;return;}
+ gl.useProgram(program);const posLoc=gl.getAttribLocation(program,'aPosition'),colLoc=gl.getAttribLocation(program,'aColor'),dispLoc=gl.getAttribLocation(program,'aDisp'),mvpLoc=gl.getUniformLocation(program,'uMVP'),defLoc=gl.getUniformLocation(program,'uDeform'),sectionEnabledLoc=gl.getUniformLocation(program,'uSectionEnabled'),sectionXLoc=gl.getUniformLocation(program,'uSectionX');
+ const cells=Array.isArray(window.__wingboxStressCellsV77)?window.__wingboxStressCellsV77:[];
+ if(!cells.length){if(readout)readout.textContent='لم تصل بيانات عناصر الإجهاد والإزاحة إلى العارض.';return;}
+ const maxStress=Math.max(1,...cells.map(c=>Number(c.v)||0));
+ const colorFor=v=>{const t=Math.max(0,Math.min(1,(Number(v)||0)/maxStress));return [0.10+0.90*t,0.28+0.25*(1-Math.abs(t-.5)*2),0.92-0.82*t];};
+ let yaw=-.62,pitch=.42,zoom=1,drag=null,vertices=[],colors=[],disps=[],triCount=0,triCells=[],projected=[],selected=-1,raf=0,lastFrame=0;
+ const pbuf=gl.createBuffer(),cbuf=gl.createBuffer(),dbuf=gl.createBuffer();
+ const kindVisible=tag=>{const e=root.querySelector(`[data-wing-layer="${tag}"]`);return !e||e.checked;};
+ function build(){vertices=[];colors=[];disps=[];triCells=[];triCount=0;for(let ci=0;ci<cells.length;ci++){const cell=cells[ci];if(!kindVisible(cell.tag))continue;const p=cell.pts,d=cell.disp||[];if(!p||p.length<4)continue;const col=colorFor(cell.v);for(const tri of [[0,1,2],[0,2,3]]){const A=p[tri[0]],B=p[tri[1]],C=p[tri[2]],ab=B.map((x,i)=>x-A[i]),ac=C.map((x,i)=>x-A[i]);let n=[ab[1]*ac[2]-ab[2]*ac[1],ab[2]*ac[0]-ab[0]*ac[2],ab[0]*ac[1]-ab[1]*ac[0]],nl=Math.hypot(...n)||1;n=n.map(x=>x/nl);const light=Math.max(.28,Math.abs(n[0]*-.35+n[1]*-.55+n[2]*.76)),shade=.48+.52*light;for(const id of tri){const q=p[id],dv=d[id]||[0,0,0];vertices.push((q[0]/Number(root.dataset.L)-.5)*1.55,(q[1]/Number(root.dataset.C)-.5)*1.15,(q[2]/Number(root.dataset.H))*.52);disps.push((dv[0]/Number(root.dataset.L))*1.55,(dv[1]/Number(root.dataset.C))*1.15,(dv[2]/Number(root.dataset.H))*.52);const hi=ci===selected;colors.push(hi?1:col[0]*shade,hi?.86:col[1]*shade,hi?.08:col[2]*shade);}triCells.push(ci);triCount++;}}
+ gl.bindBuffer(gl.ARRAY_BUFFER,pbuf);gl.bufferData(gl.ARRAY_BUFFER,new Float32Array(vertices),gl.DYNAMIC_DRAW);gl.bindBuffer(gl.ARRAY_BUFFER,cbuf);gl.bufferData(gl.ARRAY_BUFFER,new Float32Array(colors),gl.DYNAMIC_DRAW);gl.bindBuffer(gl.ARRAY_BUFFER,dbuf);gl.bufferData(gl.ARRAY_BUFFER,new Float32Array(disps),gl.DYNAMIC_DRAW);}
+ function mul(a,b){const o=new Array(16);for(let c=0;c<4;c++)for(let r=0;r<4;r++)o[c*4+r]=a[r]*b[c*4]+a[4+r]*b[c*4+1]+a[8+r]*b[c*4+2]+a[12+r]*b[c*4+3];return o;}
+ function perspective(fovy,aspect,near,far){const f=1/Math.tan(fovy/2),nf=1/(near-far);return [f/aspect,0,0,0,0,f,0,0,0,0,(far+near)*nf,-1,0,0,2*far*near*nf,0];}
+ function lookAt(eye,center,up){let z=eye.map((v,i)=>v-center[i]),zl=Math.hypot(...z)||1;z=z.map(v=>v/zl);let x=[up[1]*z[2]-up[2]*z[1],up[2]*z[0]-up[0]*z[2],up[0]*z[1]-up[1]*z[0]],xl=Math.hypot(...x)||1;x=x.map(v=>v/xl);const y=[z[1]*x[2]-z[2]*x[1],z[2]*x[0]-z[0]*x[2],z[0]*x[1]-z[1]*x[0]];return [x[0],y[0],z[0],0,x[1],y[1],z[1],0,x[2],y[2],z[2],0,-(x[0]*eye[0]+x[1]*eye[1]+x[2]*eye[2]),-(y[0]*eye[0]+y[1]*eye[1]+y[2]*eye[2]),-(z[0]*eye[0]+z[1]*eye[1]+z[2]*eye[2]),1];}
+ function currentMvp(){const dist=3.25/zoom,cp=Math.cos(pitch),eye=[dist*cp*Math.cos(yaw),dist*cp*Math.sin(yaw),dist*Math.sin(pitch)+.16],view=lookAt(eye,[0,0,.22],[0,0,1]);return mul(perspective(Math.PI/4,canvas.width/canvas.height,.05,30),view);}
+ let animFactor=1;function deformation(){const toggle=$('wingbox-deform-v77'),amp=$('wingbox-amplitude-v77');if(!toggle||!toggle.checked)return 0;return (Number(amp?.value)||12)*animFactor;}
+ function draw(){if(!canvas.width||!canvas.height)return;gl.enable(gl.DEPTH_TEST);gl.disable(gl.CULL_FACE);gl.clearColor(.035,.065,.105,1);gl.clear(gl.COLOR_BUFFER_BIT|gl.DEPTH_BUFFER_BIT);gl.useProgram(program);const mvp=currentMvp(),def=deformation();gl.uniformMatrix4fv(mvpLoc,false,new Float32Array(mvp));gl.uniform1f(defLoc,def);const secOn=$('wingbox-section-enable-v78'),secPos=$('wingbox-section-position-v78');gl.uniform1f(sectionEnabledLoc,secOn&&secOn.checked?1:0);gl.uniform1f(sectionXLoc,((Number(secPos?.value)||55)/100-.5)*1.55);gl.bindBuffer(gl.ARRAY_BUFFER,pbuf);gl.enableVertexAttribArray(posLoc);gl.vertexAttribPointer(posLoc,3,gl.FLOAT,false,0,0);gl.bindBuffer(gl.ARRAY_BUFFER,cbuf);gl.enableVertexAttribArray(colLoc);gl.vertexAttribPointer(colLoc,3,gl.FLOAT,false,0,0);gl.bindBuffer(gl.ARRAY_BUFFER,dbuf);gl.enableVertexAttribArray(dispLoc);gl.vertexAttribPointer(dispLoc,3,gl.FLOAT,false,0,0);gl.drawArrays(gl.TRIANGLES,0,triCount*3);projected=[];for(let t=0;t<triCount;t++){const tri=[];for(let k=0;k<3;k++){const ix=(t*3+k)*3,x=vertices[ix]+disps[ix]*def,y=vertices[ix+1]+disps[ix+1]*def,z=vertices[ix+2]+disps[ix+2]*def,cx=mvp[0]*x+mvp[4]*y+mvp[8]*z+mvp[12],cy=mvp[1]*x+mvp[5]*y+mvp[9]*z+mvp[13],cz=mvp[2]*x+mvp[6]*y+mvp[10]*z+mvp[14],cw=mvp[3]*x+mvp[7]*y+mvp[11]*z+mvp[15];tri.push({x:(cx/(cw||1)*.5+.5)*canvas.clientWidth,y:(1-(cy/(cw||1)*.5+.5))*canvas.clientHeight,z:cz/(cw||1)});}projected.push(tri);}}
+ function hitTest(clientX,clientY){const r=canvas.getBoundingClientRect(),x=clientX-r.left,y=clientY-r.top;let best=-1,bz=Infinity;for(let i=0;i<projected.length;i++){const q=projected[i];if(q.length!==3)continue;const [a,b,c]=q,den=(b.y-c.y)*(a.x-c.x)+(c.x-b.x)*(a.y-c.y);if(Math.abs(den)<1e-8)continue;const u=((b.y-c.y)*(x-c.x)+(c.x-b.x)*(y-c.y))/den,v=((c.y-a.y)*(x-c.x)+(a.x-c.x)*(y-c.y))/den,w=1-u-v;if(u>=0&&v>=0&&w>=0){const z=u*a.z+v*b.z+w*c.z;if(z<bz){bz=z;best=triCells[i];}}}return best;}
+ function showSelection(index){selected=index;build();draw();if(!readout)return;if(index<0){readout.textContent=`WebGL نشط · ${cells.length} لوحة · ${triCount} مثلثاً مرئياً. انقر على أي لوحة لعرض إجهاداتها وإزاحاتها؛ اسحب للتدوير.`;return;}const c=cells[index],d=c.disp||[],mm=Math.max(0,...d.map(v=>Math.hypot(...v)))*1000;const top=Number(c.top)/1e6,bottom=Number(c.bottom)/1e6,mid=(top+bottom)/2,peak=Math.max(1,Math.abs(top),Math.abs(bottom));readout.innerHTML=`<strong>العنصر المحدد: ${index+1} · ${c.tag}</strong><br>von Mises الأقصى: ${(Number(c.v)/1e6).toFixed(5)} MPa · الوجه العلوي: ${top.toFixed(5)} MPa · الوجه السفلي: ${bottom.toFixed(5)} MPa<br>أقصى إزاحة عقدية للعنصر: ${mm.toFixed(6)} mm <span style="opacity:.8">(تكبير التشوه بصري فقط)</span><div style="margin-top:9px;padding:8px;border:1px solid #52677b;border-radius:8px"><strong>ملف الإجهاد عبر السماكة — استيفاء خطي تقريبي</strong><div style="display:flex;justify-content:space-between;font-size:11px;margin:5px 0"><span>الوجه العلوي: ${top.toFixed(4)} MPa</span><span>منتصف السماكة: ${mid.toFixed(4)} MPa</span><span>السفلي: ${bottom.toFixed(4)} MPa</span></div><div style="height:12px;border-radius:6px;background:linear-gradient(90deg,#2464ef,${mid>=0?'#d8b64a':'#a68fbd'},#ef512f);border:1px solid #8293a3"></div><div style="font-size:11px;opacity:.8;margin-top:4px">هذا الملف يربط قيم وجهي العنصر بخط مستقيم؛ لا يمثل حل إجهاد ثلاثي الأبعاد خلال السماكة ولا يلتقط تركيزات الوصلات.</div></div>`;}
+ function resize(){const w=Math.max(320,canvas.clientWidth||600),h=Math.max(220,Math.round(w*.56)),dpr=Math.min(2,window.devicePixelRatio||1);canvas.width=Math.round(w*dpr);canvas.height=Math.round(h*dpr);canvas.style.height=h+'px';gl.viewport(0,0,canvas.width,canvas.height);draw();}
+ build();resize();root.querySelectorAll('[data-wing-layer]').forEach(el=>el.addEventListener('change',()=>{build();draw();}));const zr=$('wingbox-zoom-v77');if(zr)zr.addEventListener('input',()=>{zoom=Number(zr.value)||1;draw();});const amp=$('wingbox-amplitude-v77');if(amp)amp.addEventListener('input',draw);const toggle=$('wingbox-deform-v77');if(toggle)toggle.addEventListener('change',draw);const secOn=$('wingbox-section-enable-v78'),secPos=$('wingbox-section-position-v78'),secLabel=$('wingbox-section-value-v78');if(secOn)secOn.addEventListener('change',draw);if(secPos)secPos.addEventListener('input',()=>{if(secLabel)secLabel.textContent=Math.round(Number(secPos.value)*100)+'%';draw();});const reset=$('wingbox-reset-v77');if(reset)reset.addEventListener('click',()=>{yaw=-.62;pitch=.42;zoom=1;if(zr)zr.value='1';selected=-1;showSelection(-1);});
+ canvas.addEventListener('pointerdown',e=>{drag={x:e.clientX,y:e.clientY,moved:false};canvas.setPointerCapture(e.pointerId);});canvas.addEventListener('pointermove',e=>{if(!drag)return;const dx=e.clientX-drag.x,dy=e.clientY-drag.y;if(Math.abs(dx)+Math.abs(dy)>3)drag.moved=true;drag={x:e.clientX,y:e.clientY,moved:drag.moved};if(drag.moved){yaw+=dx*.009;pitch=Math.max(-1.35,Math.min(1.35,pitch+dy*.009));draw();}});canvas.addEventListener('pointerup',e=>{if(drag&&!drag.moved){const hit=hitTest(e.clientX,e.clientY);showSelection(hit);}drag=null;});canvas.addEventListener('pointercancel',()=>drag=null);canvas.addEventListener('wheel',e=>{e.preventDefault();zoom=Math.max(.55,Math.min(3,zoom*(e.deltaY<0?1.08:.92)));if(zr)zr.value=String(Math.max(.65,Math.min(2.4,zoom)));draw();},{passive:false});
+ let animOn=false;function animate(ts){if(!root.isConnected)return;raf=requestAnimationFrame(animate);const check=$('wingbox-animate-v77');if(check&&check.checked){if(!animOn)lastFrame=ts;animOn=true;const phase=(ts%2200)/2200*Math.PI*2;animFactor=.5+.5*Math.sin(phase);draw();}else if(animOn){animOn=false;animFactor=1;draw();}}raf=requestAnimationFrame(animate);
+ if(typeof ResizeObserver!=='undefined'){const ro=new ResizeObserver(resize);ro.observe(canvas);}else window.addEventListener('resize',resize);if(readout)readout.textContent=`WebGL نشط · ${cells.length} لوحة · ${triCount} مثلثاً مرئياً. انقر على لوحة لعرض إجهاداتها وإزاحاتها، وفعّل التشوه لمشاهدة الاستجابة النسبية.`;
+}
+
+function bindWingboxLaminateV79(){
+ const panel=document.getElementById('wingbox-laminate-v79'),run=document.getElementById('w79-run');
+ if(!panel||!run||run.dataset.bound==='1')return;run.dataset.bound='1';
+ const get=id=>document.getElementById(id),out=get('w79-output');
+ const parsePair=(id)=>{const a=String(get(id)?.value||'').split(',').map(Number);return a.length===2&&a.every(Number.isFinite)?a:null;};
+ run.addEventListener('click',()=>{
+  const cells=window.__wingboxLaminateCellsV79||[],idx=Number(get('w79-element')?.value||0),cell=cells[idx];
+  const E1=num('w80E1',135)*1e9,E2=num('w80E2',9.5)*1e9,G12=num('w80G12',5)*1e9,nu12=num('w80Nu',.30),tp=num('w80PlyT',.2)/1000,theta=num('w80Theta',0);
+  const off=cell.tag==='skin-bottom'?90:0,angles=[theta+off,-theta+off,45+off,-45+off,90+off,90+off,-45+off,45+off,-theta+off,theta+off];
+  const X=parsePair('w79-x'),Y=parsePair('w79-y'),S=Number(get('w79-s')?.value);
+  if(!cell||!cell.tag.startsWith('skin')||!(E1>0&&E2>0&&G12>0&&nu12>0&&nu12<.5&&tp>0&&angles.length>=1&&angles.length<=16&&angles.every(Number.isFinite)&&X&&Y&&X.every(v=>v>0)&&Y.every(v=>v>0)&&S>0)){out.innerHTML='<span class="pro-danger">مدخلات غير صالحة. أدخل خواص موجبة، وزوايا من 1 إلى 16 طبقة، ومقاومات موجبة.</span>';return;}
+  const nu21=nu12*E2/E1,den=1-nu12*nu21;if(!(den>0)){out.innerHTML='<span class="pro-danger">مصفوفة المادة غير مستقرة: تحقق من ثوابت المرونة.</span>';return;}
+  const Q11=E1/den,Q22=E2/den,Q12=nu12*E2/den,Q66=G12;
+  const qbars=angles.map(deg=>{const th=deg*Math.PI/180,m=Math.cos(th),n=Math.sin(th),m2=m*m,n2=n*n,m4=m2*m2,n4=n2*n2,m2n2=m2*n2;return [[Q11*m4+2*(Q12+2*Q66)*m2n2+Q22*n4,(Q11+Q22-4*Q66)*m2n2+Q12*(m4+n4),(Q11-Q12-2*Q66)*m*m2*n+(Q12-Q22+2*Q66)*m*n*n2],[(Q11+Q22-4*Q66)*m2n2+Q12*(m4+n4),Q11*n4+2*(Q12+2*Q66)*m2n2+Q22*m4,(Q11-Q12-2*Q66)*m*n*n2+(Q12-Q22+2*Q66)*m*m2*n],[(Q11-Q12-2*Q66)*m*m2*n+(Q12-Q22+2*Q66)*m*n*n2,(Q11-Q12-2*Q66)*m*n*n2+(Q12-Q22+2*Q66)*m*m2*n,(Q11+Q22-2*Q12-2*Q66)*m2n2+Q66*(m4+n4)]];});
+  const nply=angles.length,totalT=nply*tp,z0=-totalT/2;let A=Array.from({length:3},()=>[0,0,0]),B=Array.from({length:3},()=>[0,0,0]),D=Array.from({length:3},()=>[0,0,0]),rows=[],maxFI=0,maxVM=0,fatigueRows=[],maxMiner=0,minLife=Infinity,maxHashin=0,hashinMode='',plyResults=[];
+  for(let p=0;p<nply;p++){const za=z0+p*tp,zb=za+tp,Q=qbars[p];for(let i=0;i<3;i++)for(let j=0;j<3;j++){A[i][j]+=Q[i][j]*(zb-za);B[i][j]+=Q[i][j]*(zb*zb-za*za)/2;D[i][j]+=Q[i][j]*(zb**3-za**3)/3;}}
+  const sample=(z)=>{const ex=cell.ex+z*cell.kx,ey=cell.ey+z*cell.ky,g=cell.gxy+z*cell.kxy;return [ex,ey,g];};
+  for(let p=0;p<nply;p++){const za=z0+p*tp,zb=za+tp,zm=(za+zb)/2,deg=angles[p],th=deg*Math.PI/180,m=Math.cos(th),n=Math.sin(th),strain=sample(zm),e1=strain[0]*m*m+strain[1]*n*n+strain[2]*m*n,e2=strain[0]*n*n+strain[1]*m*m-strain[2]*m*n,g12=2*(strain[1]-strain[0])*m*n+strain[2]*(m*m-n*n),s1=(Q11*e1+Q12*e2)/1e6,s2=(Q12*e1+Q22*e2)/1e6,t12=G12*g12/1e6,den1=s1>=0?X[0]:X[1],den2=s2>=0?Y[0]:Y[1],fi=s1*s1/(den1*den1)-s1*s2/(den1*den1)+s2*s2/(den2*den2)+t12*t12/(S*S),vm=Math.sqrt(Math.max(0,s1*s1-s1*s2+s2*s2+3*t12*t12));maxFI=Math.max(maxFI,fi);maxVM=Math.max(maxVM,vm);const hft=Math.pow(Math.max(0,s1)/X[0],2)+Math.pow(t12/S,2),hfc=Math.pow(Math.min(0,s1)/X[1],2),hmt=Math.pow(Math.max(0,s2)/Y[0],2)+Math.pow(t12/S,2),smc=Math.min(0,s2),hmc=Math.pow(smc/(2*S),2)+((Y[1]/(2*S))**2-1)*(smc/Y[1])+Math.pow(t12/S,2),hvals=[['Fiber tension',hft],['Fiber compression',hfc],['Matrix tension',hmt],['Matrix compression',hmc]],hbest=hvals.reduce((a,b)=>b[1]>a[1]?b:a,hvals[0]);if(hbest[1]>maxHashin){maxHashin=hbest[1];hashinMode=hbest[0];}
+  const amp=Math.max(.01,Math.min(1,num('w80Amp',.35))),Sref=Math.max(1,num('w80Sref',350)),Nref=Math.max(100,num('w80Nref',1e6)),bm=Math.max(2,num('w80M',8)),blocks=[['Cruise',num('w81-cruise-scale',.65),num('w81-cruise-cycles',80000)],['Takeoff/landing',num('w81-takeoff-scale',1.15),num('w81-takeoff-cycles',2000)],['Turbulence',num('w81-turb-scale',1.5),num('w81-turb-cycles',300)]],damage=blocks.reduce((sum,b)=>{const sa=Math.max(1e-6,vm*amp*Math.max(0,b[1])),nf=Nref*Math.pow(Sref/sa,bm);minLife=Math.min(minLife,nf);return sum+Math.max(0,b[2])/nf;},0);maxMiner=Math.max(maxMiner,damage);fatigueRows.push(damage);plyResults.push({p:p+1,deg,s1,s2,t12,vm,hashin:hbest[1],mode:hbest[0],damage});rows.push(`<tr><td>${p+1}</td><td>${deg.toFixed(1)}</td><td>${(za*1000).toFixed(3)}</td><td>${s1.toFixed(3)}</td><td>${s2.toFixed(3)}</td><td>${t12.toFixed(3)}</td><td>${fi.toFixed(4)}</td><td>${hbest[1].toFixed(4)} (${hbest[0]})</td><td>${damage.toExponential(3)}</td></tr>`);}
+  window.__wingboxPlyResultsV81=plyResults;
+  const zt=Math.max(1,num('w81-Zt',35)),s13=Math.max(1,num('w81-S13',55)),s23=Math.max(1,num('w81-S23',55)),sz=num('w81-sigmaZ',0),txz=num('w81-tauXZ',0),tyz=num('w81-tauYZ',0),delamFI=Math.pow(Math.max(0,sz)/zt,2)+Math.pow(txz/s13,2)+Math.pow(tyz/s23,2);
+  const fmtM=a=>a.map(r=>r.map(v=>v.toExponential(3)).join(' · ')).join('<br>');
+  out.innerHTML=`<strong>نتائج CLT للعنصر ${idx+1} (${cell.tag})</strong><p>عدد الطبقات: ${nply} · السماكة الكلية: ${(totalT*1000).toFixed(3)} mm · أعلى مؤشر Tsai–Hill: ${maxFI.toFixed(4)} · أعلى von Mises المحلي التقريبي: ${maxVM.toFixed(3)} MPa · أعلى Hashin FI: ${maxHashin.toFixed(4)} (${hashinMode})</p><table class="pro-table"><tr><th>طبقة</th><th>زاوية °</th><th>z السفلي mm</th><th>σ₁ MPa</th><th>σ₂ MPa</th><th>τ₁₂ MPa</th><th>Tsai–Hill</th><th>Hashin FI</th><th>Miner D</th></tr>${rows.join('')}</table><p class="${maxHashin<1?'pro-good':'pro-warn'}">Hashin 2D: ${maxHashin<1?'لم يتجاوز أي نمط قيمة 1 في هذا الفحص.':'ظهر نمط فشل محتمل: '+hashinMode+'.'}</p><p class="${delamFI<1?'pro-good':'pro-warn'}">مؤشر بدء انفصال الواجهة التقديري FI = ${delamFI.toFixed(4)}؛ ${delamFI<1?'أقل من 1 للشد/القص المدخل.':'بلغ 1 أو أكثر، راجع إجهادات الواجهة.'}</p><details><summary>مصفوفات الصفيحة المصفحة A (N/m) وB (N) وD (N·m)</summary><p>A =<br>${fmtM(A)}</p><p>B =<br>${fmtM(B)}</p><p>D =<br>${fmtM(D)}</p></details><p class="${maxFI<1?'pro-good':'pro-warn'}">${maxFI<1?'مؤشر Tsai–Hill أقل من 1 ضمن هذا الفحص الأولي.':'مؤشر Tsai–Hill بلغ 1 أو أكثر؛ يلزم مراجعة التصميم والخواص.'}</p><p>تقدير التعب: أدنى Nf ≈ ${fmt(minLife,0)} دورة؛ أكبر ضرر Miner D = ${fmt(maxMiner,7)} بعد ${fmt(num('w80Cycles',1e5),0)} دورة.</p><p class="pro-warn">حدود V81: ABD مقترنة فعلياً بصلابة الغشاء والانحناء للجلد فقط، مع افتراض قص عرضي مكافئ مستمد من المادة المتجانسة؛ الجسور والأضلاع متجانسة. التراص المستخدم متناظر ومتوازن [θ,−θ,45,−45,90,90,−45,45,−θ,θ]، ويجب أن يساوي مجموع سماكاته سماكة الجلد. V81: معيار Hashin ثنائي الأبعاد لمستوى الطبقة، وطيف تعب مبسط من ثلاث كتل (تحليق/إقلاع وهبوط/اضطراب) مع Basquin-Miner؛ لا يتضمن تأثير نسبة الإجهاد أو الحرارة والرطوبة أو نمو الشق. فحص انفصال الواجهة يستخدم إجهادات بينية σz وτxz وτyz يدخلها المستخدم، ولا يستخرجها محلل القشرة ولا يحل منطقة cohesive أو نمو delamination. العنصر الأساسي مثلثي مسطح مبسط وليس MITC4 رباعياً؛ يلزم تحقق مستقل وبيانات مادية واختبارات قبل أي استنتاج تصميمي.</p>`;
+ });
+}
+
 const state={tab:'aero'};
+let shellConvActive=false;
 const tabs={
+ wingbox_mitc4_v71:{title:'صندوق الجناح المركب المقترن ABD — V81',desc:'حل قشري مسطح مترابط بست درجات حرية للعقدة مع صلابة مركبة ABD مدمجة مباشرة في عناصر الجلد العلوي والسفلي؛ الجسور والأضلاع تبقى متجانسة مرنة خطياً. الصياغة الحالية مثلثية مسطحة مبسطة وليست MITC4 رباعية؛ نتائج بحثية تعليمية وليست اعتماداً إنشائياً.',fields:[['طول الصندوق L (m)','w71L',3,0.8,6,0.1],['عرض الصندوق c (m)','w71C',0.55,0.2,1.2,0.01],['ارتفاع الصندوق h (m)','w71H',0.16,0.06,0.4,0.01],['سماكة الجلد (mm)','w71Ts',2,0.5,8,0.1],['سماكة الجسور/الأضلاع (mm)','w71Tw',2.5,0.5,10,0.1],['معامل يونغ E (GPa) للجسور والأضلاع','w71E',70,1,250,1],['نسبة بواسون ν للمعدن','w71Nu',0.33,0.05,0.49,0.01],['قوة الرفع الكلية (N)','w71Load',5000,0,50000,100],['تقسيمات الامتداد Nx','w71Nx',2,2,4,1],['تقسيمات الوتر Ny','w71Ny',2,2,4,1],['تقسيمات ارتفاع الجسر Nz','w71Nz',2,2,3,1],['عدد الأضلاع الداخلية','w71Ribs',1,0,3,1],['E₁ لألياف الجلد المركب (GPa)','w80E1',135,1,500,1],['E₂ للمصفوفة العرضية (GPa)','w80E2',9.5,0.1,200,0.1],['G₁₂ للطبقات (GPa)','w80G12',5,0.1,100,0.1],['ν₁₂ للطبقات','w80Nu',0.30,0.01,0.49,0.01],['سماكة كل طبقة (mm), 10 طبقات','w80PlyT',0.2,0.05,1,0.05],['زاوية الطبقة الخارجية θ (°)','w80Theta',0,-90,90,1],['سعة الإجهاد/الإجهاد الساكن','w80Amp',0.35,0.01,1,0.01],['إجهاد مرجعي Sref (MPa)','w80Sref',350,1,3000,1],['عمر مرجعي Nref (دورة)','w80Nref',1000000,100,1000000000,1000],['أس Basquin m','w80M',8,2,20,0.5],['عدد دورات التشغيل n','w80Cycles',100000,1,1000000000,1000]],calc(){
+ const L=num('w71L',3),c=num('w71C',.55),h=num('w71H',.16),ts=num('w71Ts',2)/1000,tw=num('w71Tw',2.5)/1000,E=num('w71E',70)*1e9,nu=num('w71Nu',.33),load=num('w71Load',5000),nx=Math.round(num('w71Nx',2)),ny=Math.round(num('w71Ny',2)),nz=Math.round(num('w71Nz',2)),nr=Math.round(num('w71Ribs',1));
+ if(!(L>0&&c>0&&h>0&&ts>0&&tw>0&&E>0&&nu>0&&nu<.5&&load>=0&&nx>=2&&nx<=4&&ny>=2&&ny<=4&&nz>=2&&nz<=3&&nr>=0&&nr<=3))return '<p class="pro-danger">مدخلات غير صالحة؛ راجع الأبعاد والخواص وأعداد التقسيمات.</p>';
+ const G=E/(2*(1+nu)),kap=5/6,nodes=[],map=new Map(),els=[];
+ const node=(x,y,z)=>{const key=[x,y,z].map(v=>v.toFixed(9)).join('|');if(map.has(key))return map.get(key);const id=nodes.length;nodes.push([x,y,z]);map.set(key,id);return id;};
+ const quad=(P,t,tag)=>els.push({ids:P.map(p=>node(...p)),t,tag});
+ const xs=Array.from({length:nx+1},(_,i)=>L*i/nx),ys=Array.from({length:ny+1},(_,j)=>c*j/ny),zs=Array.from({length:nz+1},(_,k)=>-h/2+h*k/nz);
+ // Top and bottom skins; node coordinates are shared at all panel junctions.
+ for(let i=0;i<nx;i++)for(let j=0;j<ny;j++){
+  quad([[xs[i],ys[j],h/2],[xs[i+1],ys[j],h/2],[xs[i+1],ys[j+1],h/2],[xs[i],ys[j+1],h/2]],ts,'skin-top');
+  quad([[xs[i],ys[j],-h/2],[xs[i],ys[j+1],-h/2],[xs[i+1],ys[j+1],-h/2],[xs[i+1],ys[j],-h/2]],ts,'skin-bottom');
+ }
+ // Front and rear webs.
+ for(let i=0;i<nx;i++)for(let k=0;k<nz;k++)for(const y of [0,c])quad([[xs[i],y,zs[k]],[xs[i+1],y,zs[k]],[xs[i+1],y,zs[k+1]],[xs[i],y,zs[k+1]]],tw,'web');
+ // Transverse diaphragms/ribs, sharing their perimeter nodes with skins and webs.
+ for(let r=1;r<=nr;r++){const x=L*r/(nr+1);for(let j=0;j<ny;j++)for(let k=0;k<nz;k++)quad([[x,ys[j],zs[k]],[x,ys[j+1],zs[k]],[x,ys[j+1],zs[k+1]],[x,ys[j],zs[k+1]]],tw,'rib');}
+ const nd=6*nodes.length,K=Array.from({length:nd},()=>new Float64Array(nd)),F=new Float64Array(nd),gp=[-1/Math.sqrt(3),1/Math.sqrt(3)],nat=[[-1,-1],[1,-1],[1,1],[-1,1]];
+ const sh=(x,y)=>nat.map(([r,s])=>(1+r*x)*(1+s*y)/4),der=(x,y)=>nat.map(([r,s])=>[r*(1+s*y)/4,s*(1+r*x)/4]);
+ const addEl=el=>{
+  const P=el.ids.map(id=>nodes[id]),v1=P[1].map((v,k)=>v-P[0][k]),v2=P[3].map((v,k)=>v-P[0][k]),a=Math.hypot(...v1),b=Math.hypot(...v2);if(a<1e-10||b<1e-10)throw Error('لوح رباعي ذو بعد صفري');
+  const e1=v1.map(v=>v/a),dot=v2.reduce((q,v,k)=>q+v*e1[k],0),v2p=v2.map((v,k)=>v-dot*e1[k]),bn=Math.hypot(...v2p);if(bn<1e-10)throw Error('محاور اللوح غير متعامدة');const e2=v2p.map(v=>v/bn),cr=[e1[1]*e2[2]-e1[2]*e2[1],e1[2]*e2[0]-e1[0]*e2[2],e1[0]*e2[1]-e1[1]*e2[0]],axes=[e1,e2,cr],t=el.t,Dm=E*t/(1-nu*nu),Db=E*t**3/(12*(1-nu*nu)),Ks=kap*G*t;
+  const ke=Array.from({length:24},()=>new Float64Array(24)),DmM=[[Dm,Dm*nu,0],[Dm*nu,Dm,0],[0,0,Dm*(1-nu)/2]],DbM=[[Db,Db*nu,0],[Db*nu,Db,0],[0,0,Db*(1-nu)/2]];
+  for(const xi of gp)for(const eta of gp){const N=sh(xi,eta),d=der(xi,eta),Bm=Array.from({length:3},()=>new Float64Array(24)),Bb=Array.from({length:3},()=>new Float64Array(24)),J=a*bn/4;
+   for(let i=0;i<4;i++){const z=6*i,dx=d[i][0]*2/a,dy=d[i][1]*2/b;Bm[0][z]=dx;Bm[1][z+1]=dy;Bm[2][z]=dy;Bm[2][z+1]=dx;Bb[0][z+4]=dx;Bb[1][z+3]=-dy;Bb[2][z+4]=dy;Bb[2][z+3]=-dx;}
+   for(let i=0;i<24;i++)for(let j=0;j<24;j++){let vm=0,vb=0;for(let r=0;r<3;r++)for(let q=0;q<3;q++){vm+=Bm[r][i]*DmM[r][q]*Bm[q][j];vb+=Bb[r][i]*DbM[r][q]*Bb[q][j];}ke[i][j]+=(vm+vb)*J;}
+   // MITC4 tying-point interpolation of natural transverse shear strains.
+   const db=der(0,-1),dt=der(0,1),dl=der(-1,0),dr=der(1,0),Nb=sh(0,-1),Nt=sh(0,1),Nl=sh(-1,0),Nr=sh(1,0),Bs=[new Float64Array(24),new Float64Array(24)];
+   for(let i=0;i<4;i++){const z=6*i,gxB=db[i][0]*2/a,gxT=dt[i][0]*2/a,gyL=dl[i][1]*2/b,gyR=dr[i][1]*2/b;Bs[0][z+2]=((1-eta)*gxB+(1+eta)*gxT)/2;Bs[0][z+4]=-((1-eta)*Nb[i]+(1+eta)*Nt[i])/2;Bs[1][z+2]=((1-xi)*gyL+(1+xi)*gyR)/2;Bs[1][z+3]=((1-xi)*Nl[i]+(1+xi)*Nr[i])/2;}
+   for(let i=0;i<24;i++)for(let j=0;j<24;j++)ke[i][j]+=Ks*(Bs[0][i]*Bs[0][j]+Bs[1][i]*Bs[1][j])*J;
+   if(el.tag==='skin-top')for(let i=0;i<4;i++)F[6*el.ids[i]+2]+=load/(L*c)*N[i]*J;
+  }
+  const kd=1e-4*G*t*a*bn/4;for(let i=0;i<4;i++)ke[6*i+5][6*i+5]+=kd;
+  const T=Array.from({length:24},()=>new Float64Array(24));for(let i=0;i<4;i++)for(let comp=0;comp<3;comp++)for(let g=0;g<3;g++){T[6*i+comp][6*i+g]=axes[comp][g];T[6*i+3+comp][6*i+3+g]=axes[comp][g];}
+  const kg=Array.from({length:24},()=>new Float64Array(24));for(let i=0;i<24;i++)for(let j=0;j<24;j++){let v=0;for(let r=0;r<24;r++)if(T[r][i]!==0)for(let q=0;q<24;q++)if(T[q][j]!==0)v+=T[r][i]*ke[r][q]*T[q][j];kg[i][j]=v;}
+  const gd=el.ids.flatMap(id=>Array.from({length:6},(_,d)=>6*id+d));for(let i=0;i<24;i++)for(let j=0;j<24;j++)K[gd[i]][gd[j]]+=kg[i][j];
+ };
+ try{for(const el of els)addEl(el);}catch(e){return '<p class="pro-danger">تعذر تجميع MITC4: '+String(e.message||e)+'</p>';}
+ const fixed=new Set();for(let i=0;i<nodes.length;i++)if(Math.abs(nodes[i][0])<1e-8)for(let d=0;d<6;d++)fixed.add(6*i+d);const free=[];for(let i=0;i<nd;i++)if(!fixed.has(i))free.push(i);if(free.length>620)return '<p class="pro-danger">النظام أكبر من حد الحل المباشر؛ قلل تقسيمات الشبكة.</p>';
+ const A=free.map(i=>Float64Array.from(free.map(j=>K[i][j]))),rhs=Float64Array.from(free.map(i=>F[i]));for(let k=0;k<free.length;k++){let piv=k;for(let r=k+1;r<free.length;r++)if(Math.abs(A[r][k])>Math.abs(A[piv][k]))piv=r;if(Math.abs(A[piv][k])<1e-18)return '<p class="pro-danger">مصفوفة الصلابة مفردة أو ضعيفة؛ راجع استقرار اللوحات والقيود.</p>';if(piv!==k){[A[k],A[piv]]=[A[piv],A[k]];const z=rhs[k];rhs[k]=rhs[piv];rhs[piv]=z;}const d=A[k][k];for(let j=k;j<free.length;j++)A[k][j]/=d;rhs[k]/=d;for(let r=k+1;r<free.length;r++){const f=A[r][k];if(f){for(let j=k;j<free.length;j++)A[r][j]-=f*A[k][j];rhs[r]-=f*rhs[k];}}}
+ const u=new Float64Array(nd);for(let i=free.length-1;i>=0;i--){let z=rhs[i];for(let j=i+1;j<free.length;j++)z-=A[i][j]*u[free[j]];u[free[i]]=z/A[i][i];}
+ let energy=0,work=0,maxW=0,maxDisp=0,maxRot=0,tip=0;for(let i=0;i<nd;i++){work+=u[i]*F[i];for(let j=0;j<nd;j++)energy+=.5*u[i]*K[i][j]*u[j];}for(let i=0;i<nodes.length;i++){const d=Math.hypot(u[6*i],u[6*i+1],u[6*i+2]);maxDisp=Math.max(maxDisp,d);maxW=Math.max(maxW,Math.abs(u[6*i+2]));maxRot=Math.max(maxRot,Math.hypot(u[6*i+3],u[6*i+4],u[6*i+5]));if(nodes[i][0]>L-1e-8)tip=Math.max(tip,Math.abs(u[6*i+2]));}
+ // V72: element-centre membrane/bending stress recovery in each panel's local axes.
+ let maxTopVM=0,maxBotVM=0,maxMem=0,stressCount=0,stressRows=[],stressCells=[],laminateCells=[];
+ for(const el of els){
+  const P=el.ids.map(id=>nodes[id]),v1=P[1].map((v,k)=>v-P[0][k]),v2=P[3].map((v,k)=>v-P[0][k]),a=Math.hypot(...v1),e1=v1.map(v=>v/a),dot=v2.reduce((q,v,k)=>q+v*e1[k],0),v2p=v2.map((v,k)=>v-dot*e1[k]),b=Math.hypot(...v2p),e2=v2p.map(v=>v/b),cr=[e1[1]*e2[2]-e1[2]*e2[1],e1[2]*e2[0]-e1[0]*e2[2],e1[0]*e2[1]-e1[1]*e2[0]],axes=[e1,e2,cr],d=der(0,0);
+  const qloc=el.ids.flatMap(id=>{const g=[u[6*id],u[6*id+1],u[6*id+2]],r=[u[6*id+3],u[6*id+4],u[6*id+5]];return [...axes.map(ax=>ax.reduce((v,x,k)=>v+x*g[k],0)),...axes.map(ax=>ax.reduce((v,x,k)=>v+x*r[k],0))];});
+  let ex=0,ey=0,gxy=0,kx=0,ky=0,kxy=0;
+  for(let i=0;i<4;i++){const z=6*i,dx=d[i][0]*2/a,dy=d[i][1]*2/b;ex+=dx*qloc[z];ey+=dy*qloc[z+1];gxy+=dy*qloc[z]+dx*qloc[z+1];kx+=dx*qloc[z+4];ky-=dy*qloc[z+3];kxy+=dy*qloc[z+4]-dx*qloc[z+3];}
+  const surf=(zz)=>{const sx=E/(1-nu*nu)*(ex+nu*ey+zz*(kx+nu*ky)),sy=E/(1-nu*nu)*(ey+nu*ex+zz*(ky+nu*kx)),txy=G*(gxy+zz*kxy);return Math.sqrt(Math.max(0,sx*sx-sx*sy+sy*sy+3*txy*txy));};
+  laminateCells.push({tag:el.tag,t:el.t,ex,ey,gxy,kx,ky,kxy,pts:el.ids.map(id=>nodes[id].slice())});
+  const top=surf(el.t/2),bot=surf(-el.t/2);maxTopVM=Math.max(maxTopVM,top);maxBotVM=Math.max(maxBotVM,bot);maxMem=Math.max(maxMem,Math.sqrt(Math.max(0,(E/(1-nu*nu)*(ex+nu*ey))**2-(E/(1-nu*nu)*(ex+nu*ey))*(E/(1-nu*nu)*(ey+nu*ex))+(E/(1-nu*nu)*(ey+nu*ex))**2+3*(G*gxy)**2)));stressCount++;
+  if(stressRows.length<8&&el.tag.startsWith('skin'))stressRows.push(`<tr><td>${el.tag==='skin-top'?'علوي':'سفلي'}</td><td>${fmt(top/1e6,4)}</td><td>${fmt(bot/1e6,4)}</td></tr>`);
+  stressCells.push({ids:el.ids.slice(),pts:el.ids.map(id=>nodes[id].slice()),v:Math.max(top,bot),top,bottom:bot,tag:el.tag});
+ }
+ window.__wingboxStressCellsV77=stressCells.map(cell=>({pts:cell.pts,disp:cell.ids.map(id=>[u[6*id],u[6*id+1],u[6*id+2]]),v:cell.v,top:cell.top,bottom:cell.bottom,tag:cell.tag}));
+ window.__wingboxLaminateCellsV79=laminateCells.map((cell,index)=>({...cell,index}));
+ const laminatePanel=`<section id="wingbox-laminate-v79" style="margin:14px 0;padding:12px;border:1px solid #52677b;border-radius:10px;background:#101d2a;color:#e4edf7"><strong>محلل الطبقات المركبة V81 — ABD وHashin وطيف التعب</strong><p style="font-size:12px;opacity:.85">يستخدم انفعالات/انحناءات العنصر المستعادة من حل صندوق الجناح القشري المثلثي الحالي، ثم يحسب خواص الطبقات وفق Classical Lamination Theory. يستخدم V81 مصفوفات ABD مباشرة في صلابة عناصر الجلد العلوي والسفلي، ويعرض إجهاد الطبقات ومؤشر التعب المبسط.</p><div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(145px,1fr));gap:8px;margin:8px 0"><label>عنصر الجلد <select id="w79-element" style="width:100%">${laminateCells.map((q,i)=>q.tag.startsWith('skin')?`<option value="${i}">${i+1} · ${q.tag==='skin-top'?'علوي':'سفلي'}</option>`:'').filter(Boolean).join('')}</select></label><label>Xₜ / X꜀ (MPa)<input id="w79-x" value="1500,1000" style="width:100%"></label><label>Yₜ / Y꜀ (MPa)<input id="w79-y" value="40,200" style="width:100%"></label><label>S₁₂ (MPa)<input id="w79-s" type="number" value="70" min="1" max="500" step="1" style="width:100%"></label></div><button type="button" class="pro-action" id="w79-run">احسب إجهاد كل طبقة وTsai–Hill والتعب</button><div id="w79-output" class="pro-muted" aria-live="polite">خواص المادة والتراص مأخوذة من مدخلات ABD أعلاه. اختر لوحاً من الجلد ثم شغّل تحليل الطبقات والتعب.</div><details open style="margin-top:10px"><summary>طيف رحلة مبسط للتعب — ثلاث كتل تحميل</summary><div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:8px;margin-top:8px"><label>تحليق: معامل الإجهاد<input id="w81-cruise-scale" type="number" value="0.65" min="0" step="0.05" style="width:100%"></label><label>دورات التحليق<input id="w81-cruise-cycles" type="number" value="80000" min="0" step="100" style="width:100%"></label><label>إقلاع/هبوط: المعامل<input id="w81-takeoff-scale" type="number" value="1.15" min="0" step="0.05" style="width:100%"></label><label>دورات الإقلاع/الهبوط<input id="w81-takeoff-cycles" type="number" value="2000" min="0" step="10" style="width:100%"></label><label>اضطراب: معامل الإجهاد<input id="w81-turb-scale" type="number" value="1.5" min="0" step="0.05" style="width:100%"></label><label>دورات الاضطراب<input id="w81-turb-cycles" type="number" value="300" min="0" step="10" style="width:100%"></label></div><p style="font-size:11px;opacity:.8">المعاملات والدورات افتراضات قابلة للتعديل وليست طيفاً معتمداً لطائرة بعينها.</p></details><details style="margin-top:8px"><summary>فحص بدء انفصال الواجهة — إدخال الإجهادات البينية</summary><div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:8px;margin-top:8px"><label>σz شد MPa<input id="w81-sigmaZ" type="number" value="0" step="0.1" style="width:100%"></label><label>τxz MPa<input id="w81-tauXZ" type="number" value="0" step="0.1" style="width:100%"></label><label>τyz MPa<input id="w81-tauYZ" type="number" value="0" step="0.1" style="width:100%"></label><label>مقاومة الشد البيني Zt MPa<input id="w81-Zt" type="number" value="35" min="1" style="width:100%"></label><label>مقاومة القص S13 MPa<input id="w81-S13" type="number" value="55" min="1" style="width:100%"></label><label>مقاومة القص S23 MPa<input id="w81-S23" type="number" value="55" min="1" style="width:100%"></label></div><p style="font-size:11px;opacity:.8">هذا فحص بدء مبسط بمعيار تفاعل تربيعي؛ الإجهادات البينية تُدخل يدوياً ولا تأتي من حل FEM الحالي.</p></details></section>`;
+ const heatMap=`<div id="wingbox-viewer-v77" data-L="${L}" data-C="${c}" data-H="${h}" style="margin:12px 0"><strong>عارض WebGL V78: مقطع داخلي وملف الإجهاد عبر السماكة</strong><div style="display:flex;flex-wrap:wrap;gap:9px;margin:8px 0;font-size:12px;color:#dce9f5"><label><input type="checkbox" data-wing-layer="skin-top" checked> الجلد العلوي</label><label><input type="checkbox" data-wing-layer="skin-bottom" checked> الجلد السفلي</label><label><input type="checkbox" data-wing-layer="web" checked> الجسور</label><label><input type="checkbox" data-wing-layer="rib" checked> الأضلاع</label><button type="button" id="wingbox-reset-v77" class="pro-action" style="width:auto;margin:0;padding:5px 10px">إعادة ضبط المنظور</button></div><div style="display:flex;flex-wrap:wrap;gap:12px;align-items:center;margin:8px 0;color:#dce9f5;font-size:12px"><label><input type="checkbox" id="wingbox-deform-v77"> إظهار التشوه</label><label><input type="checkbox" id="wingbox-animate-v77"> تحريك التشوه</label><label>معامل التكبير البصري <input id="wingbox-amplitude-v77" type="range" min="0" max="40" step="1" value="12"></label></div><div style="display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin:8px 0;color:#dce9f5;font-size:12px"><label><input type="checkbox" id="wingbox-section-enable-v78"> تفعيل المقطع الداخلي</label><label>موضع القطع على امتداد الجناح <input id="wingbox-section-position-v78" type="range" min="0.05" max="0.95" step="0.01" value="0.55"></label><span id="wingbox-section-value-v78">55%</span></div><label style="display:flex;gap:8px;align-items:center;color:#dce9f5;font-size:12px">التكبير <input id="wingbox-zoom-v77" type="range" min="0.65" max="2.4" step="0.05" value="1" style="flex:1;max-width:260px"></label><canvas id="wingbox-webgl-v77" role="img" aria-label="عارض WebGL ثلاثي الأبعاد لخريطة إجهاد صندوق الجناح" style="display:block;width:100%;max-width:900px;min-height:220px;background:#09111b;border-radius:10px;touch-action:none;cursor:grab"></canvas><div style="display:flex;align-items:center;gap:8px;margin:7px 0;color:#dce9f5;font-size:11px"><span>إجهاد منخفض</span><div style="height:9px;flex:1;max-width:260px;border-radius:8px;background:linear-gradient(90deg,#1a49eb,#9a8a8a,#ff4b19)"></div><span>إجهاد مرتفع</span></div><div id="wingbox-readout-v77" class="pro-muted">جارٍ تهيئة WebGL...</div></div>`;
+ let rz=0;for(let i=0;i<nodes.length;i++)if(Math.abs(nodes[i][0])<1e-8){let r=-F[6*i+2];for(let j=0;j<nd;j++)r+=K[6*i+2][j]*u[j];rz+=r;}const balance=Math.abs(rz+load)/Math.max(load,1e-12)*100,eErr=Math.abs(energy-.5*work)/Math.max(Math.abs(energy),1e-20),status=balance<1e-4&&eErr<1e-5?'pro-good':'pro-warn';
+ const nTop=els.filter(e=>e.tag==='skin-top').length,nBot=els.filter(e=>e.tag==='skin-bottom').length,nWeb=els.filter(e=>e.tag==='web').length,nRib=els.filter(e=>e.tag==='rib').length;
+ return `<div class="pro-result"><strong>حل صندوق الجناح القشري — عارض WebGL V81</strong><table class="pro-table"><tr><td>العقد / العناصر الرباعية</td><td>${nodes.length} / ${els.length}</td></tr><tr><td>العناصر: جلد علوي / سفلي</td><td>${nTop} / ${nBot}</td></tr><tr><td>عناصر الجسور / الأضلاع</td><td>${nWeb} / ${nRib}</td></tr><tr><td>درجات الحرية الكلية / الحرة</td><td>${nd} / ${free.length}</td></tr><tr><td>أقصى إزاحة انتقالية ثلاثية الأبعاد</td><td>${fmt(maxDisp*1000,7)} mm</td></tr><tr><td>إزاحة عمودية قصوى عند الطرف</td><td>${fmt(tip*1000,7)} mm</td></tr><tr><td>الحمل الرأسي / رد فعل الجذر</td><td>${fmt(load,5)} / ${fmt(rz,5)} N</td></tr><tr><td>خطأ اتزان القوة / فرق الطاقة</td><td>${fmt(balance,9)} % / ${fmt(eErr*100,9)} %</td></tr><tr><td>أقصى von Mises — الوجه العلوي</td><td>${fmt(maxTopVM/1e6,5)} MPa</td></tr><tr><td>أقصى von Mises — الوجه السفلي</td><td>${fmt(maxBotVM/1e6,5)} MPa</td></tr><tr><td>مؤشر أقصى إجهاد غشائي von Mises</td><td>${fmt(maxMem/1e6,5)} MPa</td></tr><tr><td>عدد العناصر التي استعيدت إجهاداتها</td><td>${stressCount}</td></tr></table>${heatMap}<strong>عينات إجهادات الجلد عند مراكز العناصر (MPa)</strong><table class="pro-table"><tr><th>اللوح</th><th>الوجه +t/2</th><th>الوجه −t/2</th></tr>${stressRows.join('')}</table>${laminatePanel}<p class="${status}">${balance<1e-4&&eErr<1e-5?'اجتاز الحل فحص الاتزان الرأسي وتطابق الطاقة الداخلي ضمن الحدود العددية.':'تحقق من الاتزان والطاقة؛ قد تكون الشبكة ضعيفة أو غير مستقرة عددياً.'}</p><p class="pro-warn">حدود V77: يتيح العارض تحديد لوحة بالنقر وقراءة إجهاداتها وإزاحاتها، كما يعرض التشوه المكبّر بصرياً وحركته الدورية؛ معامل التشوه بصري ولا يمثل حركة زمنية أو لاخطية فيزيائية. الألوان تمثل إجهادات العناصر غير الملساء. الإجهادات مستعادة عند مركز كل عنصر من تدرجات الإزاحة والدوران المحلية، مع افتراض تغير خطي عبر السماكة؛ وهي قيم عنصرية غير ملساء ولا تشمل تركيزات الإجهاد عند الوصلات أو الحواف. قص السطح يستخدم تحويل العزم الالتوائي إلى إجهاد قص مكافئ مبسط. لا يوجد بعد اختبار patch مستقل لصندوق الجناح أو تقارب إجهادات موثق أو انبعاج عالمي كامل أو لاخطية/تماس/وصلات مرنة. توجد صلابة تثبيت عددية صغيرة للدوران حول العمود المحلي؛ النتائج تعليمية/بحثية وليست للتصميم أو الاعتماد.</p></div>`;
+ }},
+ wingbox_shell_fem_v65:{title:'محلل القشرة ثلاثي الأبعاد لصندوق الجناح — V69',desc:'محلل قشري خطي ثلاثي الأبعاد V69 بعناصر مثلثية مسطحة مع فحص انبعاج ذاتي تحليلي مستقل لألواح الجلد بين الأضلاع مع استعادة إجهادات الغشاء والانحناء على وجهي العنصر: 6 درجات حرية عالمية لكل عقدة (3 انتقالات + 3 دورانات)، صلابة غشاء CST، انحناء Mindlin، قص عرضي، وتجميع مصفوفة الصلابة العالمية. ينشئ الجلد العلوي والسفلي والجسرين والأضلاع كألواح مترابطة بعقد مشتركة، ويحل الحمل الموزع مع تثبيت الجذر. النموذج أولي بحثي بعناصر مثلثية مسطحة وليس اعتماداً إنشائياً أو محلل انبعاج لاخطي.',fields:[['طول الجناح النموذجي L (m)','s3L',3.0,0.5,8,0.1],['عرض صندوق الجناح c (m)','s3C',0.55,0.15,1.5,0.01],['ارتفاع الصندوق h (m)','s3H',0.16,0.05,0.5,0.01],['سماكة الجلد العلوي/السفلي (mm)','s3Ts',2.0,0.5,8,0.1],['سماكة الجسور والأضلاع (mm)','s3Tw',2.5,0.5,10,0.1],['معامل يونغ E (GPa)','s3E',70,1,250,1],['نسبة بواسون ν','s3Nu',0.33,0.05,0.49,0.01],['قوة الرفع الكلية على الصندوق (N)','s3Load',5000,0,50000,100],['موضع محصلة الحمل على الوتر (0–1)','s3CP',0.35,0.05,0.95,0.01],['تقسيمات الامتداد Ns (2–5)','s3Ns',3,2,5,1],['تقسيمات الوتر Nc (2–4)','s3Nc',2,2,4,1],['عدد الأضلاع الداخلية (1–4)','s3Ribs',2,1,4,1],['ضغط انضغاطي طولي مفترض على لوح الجلد Nₓ (kN/m)','s3NxBuck',0,0,500,1]],calc(){
+const L=num('s3L',3),c=num('s3C',.55),h=num('s3H',.16),ts=num('s3Ts',2)/1000,tw=num('s3Tw',2.5)/1000,E=num('s3E',70)*1e9,nu=num('s3Nu',.33),load=num('s3Load',5000),cp=num('s3CP',.35),ns=Math.round(num('s3Ns',3)),nc=Math.round(num('s3Nc',2)),nr=Math.round(num('s3Ribs',2)),NxBuck=num('s3NxBuck',0)*1000;
+if(!(L>0&&c>0&&h>0&&ts>0&&tw>0&&E>0&&nu>0&&nu<.5&&load>=0&&cp>=0&&cp<=1&&ns>=2&&ns<=5&&nc>=2&&nc<=4&&nr>=1&&nr<=4&&Number.isFinite(NxBuck)&&NxBuck>=0))return '<p class="pro-danger">مدخلات غير صالحة؛ راجع الأبعاد والخواص وعدد التقسيمات.</p>';
+const G=E/(2*(1+nu)),nodes=[],nodeMap=new Map(),tris=[],topArea=new Map();
+function node(x,y,z){const key=[x,y,z].map(v=>v.toFixed(8)).join('|');if(nodeMap.has(key))return nodeMap.get(key);const id=nodes.length;nodes.push([x,y,z]);nodeMap.set(key,id);return id;}
+function tri(a,b,d,t,tag){tris.push({ids:[a,b,d],t,tag});}
+function quad(P,Q,R,S,t,tag){const a=node(...P),b=node(...Q),d=node(...R),e=node(...S);tri(a,b,d,t,tag);tri(a,d,e,t,tag);}
+const xs=Array.from({length:ns+1},(_,i)=>L*i/ns),ys=Array.from({length:nc+1},(_,i)=>c*i/nc),zs=[-h/2,h/2];
+// Upper/lower skins, two longitudinal webs; shared coordinates create a conforming closed box.
+for(let i=0;i<ns;i++)for(let j=0;j<nc;j++){
+ quad([xs[i],ys[j],h/2],[xs[i+1],ys[j],h/2],[xs[i+1],ys[j+1],h/2],[xs[i],ys[j+1],h/2],ts,'skin-top');
+ quad([xs[i],ys[j],-h/2],[xs[i],ys[j+1],-h/2],[xs[i+1],ys[j+1],-h/2],[xs[i+1],ys[j],-h/2],ts,'skin-bottom');
+}
+for(let i=0;i<ns;i++)for(let k=0;k<1;k++)for(const y of [0,c])quad([xs[i],y,-h/2],[xs[i+1],y,-h/2],[xs[i+1],y,h/2],[xs[i],y,h/2],tw,'web');
+// Full-depth transverse diaphragms (ribs), divided into a conforming rectangular grid.
+for(let r=1;r<=nr;r++){const x=L*r/(nr+1);for(let j=0;j<nc;j++)for(let k=0;k<1;k++)quad([x,ys[j],-h/2],[x,ys[j+1],-h/2],[x,ys[j+1],h/2],[x,ys[j],h/2],tw,'rib');}
+// Nodal load distribution by top-skin tributary area, with chordwise eccentricity.
+const f=Array(6*nodes.length).fill(0),areaTop=new Map();
+for(const el of tris)if(el.tag==='skin-top'){const p=el.ids.map(i=>nodes[i]),v1=p[1].map((v,k)=>v-p[0][k]),v2=p[2].map((v,k)=>v-p[0][k]),cr=[v1[1]*v2[2]-v1[2]*v2[1],v1[2]*v2[0]-v1[0]*v2[2],v1[0]*v2[1]-v1[1]*v2[0]],A=Math.hypot(...cr)/2;for(const id of el.ids)areaTop.set(id,(areaTop.get(id)||0)+A/3);}
+const weights=Array.from(areaTop.entries()).map(([id,A])=>({id,A,w:A*Math.exp(-Math.pow((nodes[id][1]/c-cp)*3,2))})),sumW=weights.reduce((a,x)=>a+x.w,0);for(const x of weights)f[6*x.id+2]+=load*x.w/Math.max(sumW,1e-20);
+const nd=6*nodes.length,K=Array.from({length:nd},()=>new Float64Array(nd));
+// V81: symmetric, balanced 10-ply skin laminate; ABD is integrated through thickness.
+// Stack [theta,-theta,45,-45,90,90,-45,45,-theta,theta] gives B≈0 and balanced +/- angle pairs.
+const w80={E1:num('w80E1',135)*1e9,E2:num('w80E2',9.5)*1e9,G12:num('w80G12',5)*1e9,nu:num('w80Nu',.30),tp:num('w80PlyT',.2)/1000,theta:num('w80Theta',0)};
+if(!(w80.E1>0&&w80.E2>0&&w80.G12>0&&w80.nu>0&&w80.nu<.5&&w80.tp>0))return '<p class="pro-danger">خواص الطبقات المركبة غير صالحة.</p>';
+function laminateABD(offset=0){const nu21=w80.nu*w80.E2/w80.E1,den=1-w80.nu*nu21,Q11=w80.E1/den,Q22=w80.E2/den,Q12=w80.nu*w80.E2/den,Q66=w80.G12,angles=[w80.theta+offset,-w80.theta+offset,45+offset,-45+offset,90+offset,90+offset,-45+offset,45+offset,-w80.theta+offset,w80.theta+offset],t=angles.length*w80.tp;let A=Array.from({length:3},()=>Array(3).fill(0)),B=Array.from({length:3},()=>Array(3).fill(0)),D=Array.from({length:3},()=>Array(3).fill(0)),z=-t/2;for(const deg of angles){const m=Math.cos(deg*Math.PI/180),n=Math.sin(deg*Math.PI/180),m2=m*m,n2=n*n,m4=m2*m2,n4=n2*n2,mn=m*n,m2n2=m2*n2,Qb=[[Q11*m4+2*(Q12+2*Q66)*m2n2+Q22*n4,(Q11+Q22-4*Q66)*m2n2+Q12*(m4+n4),(Q11-Q12-2*Q66)*m*m2*n+(Q12-Q22+2*Q66)*m*n*n2],[(Q11+Q22-4*Q66)*m2n2+Q12*(m4+n4),Q11*n4+2*(Q12+2*Q66)*m2n2+Q22*m4,(Q11-Q12-2*Q66)*m*n*n2+(Q12-Q22+2*Q66)*m*m2*n],[(Q11-Q12-2*Q66)*m*m2*n+(Q12-Q22+2*Q66)*m*n*n2,(Q11-Q12-2*Q66)*m*n*n2+(Q12-Q22+2*Q66)*m*m2*n,(Q11+Q22-2*Q12-2*Q66)*m2n2+Q66*(m4+n4)]];const z2=z+w80.tp;for(let i=0;i<3;i++)for(let j=0;j<3;j++){A[i][j]+=Qb[i][j]*(z2-z);B[i][j]+=Qb[i][j]*(z2*z2-z*z)/2;D[i][j]+=Qb[i][j]*(z2*z2*z2-z*z*z)/3;}z=z2;}return {A,B,D,t,angles};}
+const skinABDTop=laminateABD(0),skinABDBottom=laminateABD(90);
+if(Math.abs(skinABDTop.t-ts)>Math.max(1e-9,ts*.01))return '<p class="pro-danger">مجموع سماكات الطبقات العشر يجب أن يساوي سماكة الجلد المدخلة ضمن 1%. عدّل سماكة الطبقة أو سماكة الجلد.</p>' ;
+function addElement(el){const P=el.ids.map(i=>nodes[i]),v=P[1].map((x,k)=>x-P[0][k]),len=Math.hypot(...v),e1=v.map(x=>x/len),w=P[2].map((x,k)=>x-P[0][k]),cr=[e1[1]*w[2]-e1[2]*w[1],e1[2]*w[0]-e1[0]*w[2],e1[0]*w[1]-e1[1]*w[0]],cn=Math.hypot(...cr);if(len<1e-10||cn<1e-12)throw Error('عنصر قشري منحط');const n=cr.map(x=>x/cn),e2=[n[1]*e1[2]-n[2]*e1[1],n[2]*e1[0]-n[0]*e1[2],n[0]*e1[1]-n[1]*e1[0]],xy=P.map(p=>{const d=p.map((x,k)=>x-P[0][k]);return [d.reduce((a,x,k)=>a+x*e1[k],0),d.reduce((a,x,k)=>a+x*e2[k],0)]}),x1=xy[1][0],y1=xy[1][1],x2=xy[2][0],y2=xy[2][1],A=(x1*y2-x2*y1)/2;if(A<=1e-12)throw Error('اتجاه عنصر مثلثي غير صالح');const b=[y1-y2,y2,y2?0:0],bb=[xy[1][1]-xy[2][1],xy[2][1]-xy[0][1],xy[0][1]-xy[1][1]].map(x=>x/(2*A)),cc=[xy[2][0]-xy[1][0],xy[0][0]-xy[2][0],xy[1][0]-xy[0][0]].map(x=>x/(2*A));
+const ke=Array.from({length:18},()=>new Float64Array(18)),Dm=E*el.t/(1-nu*nu),Db=E*Math.pow(el.t,3)/(12*(1-nu*nu)),Dsh=G*el.t*5/6;
+const addB=(Bmat,Dmat,factor)=>{for(let i=0;i<18;i++)for(let j=0;j<18;j++){let z=0;for(let r=0;r<Bmat.length;r++)for(let q=0;q<Bmat.length;q++)z+=Bmat[r][i]*Dmat[r][q]*Bmat[q][j];ke[i][j]+=z*factor;}};
+const isCompositeSkin=el.tag==='skin-top'||el.tag==='skin-bottom';
+const laminate=el.tag==='skin-bottom'?skinABDBottom:skinABDTop,DmM=isCompositeSkin?laminate.A:[[Dm,Dm*nu,0],[Dm*nu,Dm,0],[0,0,Dm*(1-nu)/2]],DbM=isCompositeSkin?laminate.D:[[Db,Db*nu,0],[Db*nu,Db,0],[0,0,Db*(1-nu)/2]],BmCouple=isCompositeSkin?laminate.B:[[0,0,0],[0,0,0],[0,0,0]];
+let Bm=Array.from({length:3},()=>Array(18).fill(0)),Bb=Array.from({length:3},()=>Array(18).fill(0)),Bs=Array.from({length:2},()=>Array(18).fill(0));
+for(let i=0;i<3;i++){const q=6*i;Bm[0][q]=bb[i];Bm[1][q+1]=cc[i];Bm[2][q]=cc[i];Bm[2][q+1]=bb[i];Bb[0][q+4]=bb[i];Bb[1][q+3]=-cc[i];Bb[2][q+4]=cc[i];Bb[2][q+3]=-bb[i];Bs[0][q+2]=bb[i];Bs[0][q+4]=-1/3;Bs[1][q+2]=cc[i];Bs[1][q+3]=1/3;}
+addB(Bm,DmM,A);addB(Bb,DbM,A);if(isCompositeSkin){for(let i=0;i<18;i++)for(let j=0;j<18;j++){let z=0;for(let r=0;r<3;r++)for(let q=0;q<3;q++)z+=Bm[r][i]*BmCouple[r][q]*Bb[q][j]+Bb[r][i]*BmCouple[r][q]*Bm[q][j];ke[i][j]+=z*A;}}for(let i=0;i<18;i++)for(let j=0;j<18;j++)ke[i][j]+=Dsh*A*(Bs[0][i]*Bs[0][j]+Bs[1][i]*Bs[1][j]);
+// Small drilling stabilization suppresses the otherwise free in-plane nodal spin.
+const kd=1e-3*G*el.t*A/3;for(let i=0;i<3;i++)ke[6*i+5][6*i+5]+=kd;
+// Local-to-global projection: local (e1,e2,n) components from global XYZ, for translations and rotations.
+const axes=[e1,e2,n],map=[];for(let a=0;a<3;a++)for(let d=0;d<6;d++){const row=[];for(let g=0;g<3;g++)row.push(axes[a][g]);map.push({ld:6*a+d,gd:el.ids[a]*6+d,coeff:axes[d<3?d: d-3][0]});}
+// Build explicit 18x18 transform with three local basis projections per node.
+const Tm=Array.from({length:18},()=>Array(18).fill(0));for(let a=0;a<3;a++)for(let comp=0;comp<3;comp++)for(let g=0;g<3;g++){Tm[6*a+comp][6*a+g]=axes[comp][g];Tm[6*a+3+comp][6*a+3+g]=axes[comp][g];}
+const kg=Array.from({length:18},()=>new Float64Array(18));for(let i=0;i<18;i++)for(let j=0;j<18;j++){let z=0;for(let a=0;a<18;a++)if(Tm[a][i]!==0)for(let b=0;b<18;b++)if(Tm[b][j]!==0)z+=Tm[a][i]*ke[a][b]*Tm[b][j];kg[i][j]=z;}
+const gd=el.ids.flatMap(id=>Array.from({length:6},(_,k)=>6*id+k));for(let i=0;i<18;i++)for(let j=0;j<18;j++)K[gd[i]][gd[j]]+=kg[i][j];
+}
+try{for(const el of tris)addElement(el);}catch(e){return '<p class="pro-danger">فشل بناء عنصر القشرة: '+String(e.message||e)+'</p>';}
+const fixed=new Set();for(let i=0;i<nodes.length;i++)if(Math.abs(nodes[i][0])<1e-8)for(let d=0;d<6;d++)fixed.add(6*i+d);const free=[];for(let i=0;i<nd;i++)if(!fixed.has(i))free.push(i);if(free.length>650)return '<p class="pro-danger">حجم النظام أكبر من حد الحل المباشر الحالي؛ قلل تقسيمات الشبكة.</p>';
+const A=free.map(i=>Float64Array.from(free.map(j=>K[i][j]))),rhs=Float64Array.from(free.map(i=>f[i]));for(let k=0;k<free.length;k++){let piv=k;for(let r=k+1;r<free.length;r++)if(Math.abs(A[r][k])>Math.abs(A[piv][k]))piv=r;if(Math.abs(A[piv][k])<1e-14)return '<p class="pro-danger">مصفوفة الصلابة مفردة؛ راجع القيود أو استقرار العقد/الأضلاع.</p>';if(piv!==k){[A[k],A[piv]]=[A[piv],A[k]];const z=rhs[k];rhs[k]=rhs[piv];rhs[piv]=z;}const d=A[k][k];for(let j=k;j<free.length;j++)A[k][j]/=d;rhs[k]/=d;for(let r=k+1;r<free.length;r++){const fac=A[r][k];if(fac!==0){for(let j=k;j<free.length;j++)A[r][j]-=fac*A[k][j];rhs[r]-=fac*rhs[k];}}}
+const u=new Float64Array(nd);for(let i=free.length-1;i>=0;i--){let z=rhs[i];for(let j=i+1;j<free.length;j++)z-=A[i][j]*u[free[j]];u[free[i]]=z/A[i][i];}
+let maxDisp=0,maxRot=0,tip=0,energy=0,work=0;for(let i=0;i<nodes.length;i++){const d=Math.hypot(u[6*i],u[6*i+1],u[6*i+2]);maxDisp=Math.max(maxDisp,d);maxRot=Math.max(maxRot,Math.hypot(u[6*i+3],u[6*i+4],u[6*i+5]));if(nodes[i][0]>L-1e-8)tip=Math.max(tip,Math.abs(u[6*i+2]));}for(let i=0;i<nd;i++){work+=u[i]*f[i];for(let j=0;j<nd;j++)energy+=.5*u[i]*K[i][j]*u[j];}const eErr=Math.abs(energy-.5*work)/Math.max(Math.abs(energy),1e-20),reaction=K.map((row,i)=>row.reduce((a,v,j)=>a+v*u[j],0)-f[i]);let rz=0;for(let i=0;i<nodes.length;i++)if(Math.abs(nodes[i][0])<1e-8)rz+=reaction[6*i+2];const balance=Math.abs(rz+load)/Math.max(load,1e-12)*100;
+// V66: element-level membrane/bending stress recovery at both shell faces.
+const stressRows=[];let maxVM=0,maxTopVM=0,maxBotVM=0,maxMembrane=0,maxBend=0;const stressByTag={};
+// V69: reduced global geometric-stiffness matrix for spanwise compression of the upper skin.
+const KgW=Array.from({length:nodes.length},()=>new Float64Array(nodes.length));let maxUpperCompression=0,upperCompressionArea=0;
+for(const el of tris){
+ const P=el.ids.map(i=>nodes[i]),v=P[1].map((x,k)=>x-P[0][k]),len=Math.hypot(...v),e1=v.map(x=>x/len),w=P[2].map((x,k)=>x-P[0][k]),cr=[e1[1]*w[2]-e1[2]*w[1],e1[2]*w[0]-e1[0]*w[2],e1[0]*w[1]-e1[1]*w[0]],cn=Math.hypot(...cr),n=cr.map(x=>x/cn),e2=[n[1]*e1[2]-n[2]*e1[1],n[2]*e1[0]-n[0]*e1[2],n[0]*e1[1]-n[1]*e1[0]],xy=P.map(pt=>{const d=pt.map((x,k)=>x-P[0][k]);return [d.reduce((a,x,k)=>a+x*e1[k],0),d.reduce((a,x,k)=>a+x*e2[k],0)];}),x1=xy[1][0],y1=xy[1][1],x2=xy[2][0],y2=xy[2][1],Ae=(x1*y2-x2*y1)/2;
+ const bb=[xy[1][1]-xy[2][1],xy[2][1]-xy[0][1],xy[0][1]-xy[1][1]].map(x=>x/(2*Ae)),cc=[xy[2][0]-xy[1][0],xy[0][0]-xy[2][0],xy[1][0]-xy[0][0]].map(x=>x/(2*Ae));
+ const loc=el.ids.map(id=>{const q=id*6;return {u:[u[q],u[q+1],u[q+2]].reduce((a,x,k)=>a+x*e1[k],0),v:[u[q],u[q+1],u[q+2]].reduce((a,x,k)=>a+x*e2[k],0),w:[u[q],u[q+1],u[q+2]].reduce((a,x,k)=>a+x*n[k],0),rx:[u[q+3],u[q+4],u[q+5]].reduce((a,x,k)=>a+x*e1[k],0),ry:[u[q+3],u[q+4],u[q+5]].reduce((a,x,k)=>a+x*e2[k],0)};});
+ let ex=0,ey=0,gxy=0,kx=0,ky=0,kxy=0;for(let i=0;i<3;i++){ex+=bb[i]*loc[i].u;ey+=cc[i]*loc[i].v;gxy+=cc[i]*loc[i].u+bb[i]*loc[i].v;kx+=bb[i]*loc[i].ry;ky-=cc[i]*loc[i].rx;kxy+=cc[i]*loc[i].ry-bb[i]*loc[i].rx;}
+ const D=E/(1-nu*nu),Nxx=D*el.t*(ex+nu*ey),Nyy=D*el.t*(ey+nu*ex),Nxy=G*el.t*gxy,Mxx=D*Math.pow(el.t,3)/12*(kx+nu*ky),Myy=D*Math.pow(el.t,3)/12*(ky+nu*kx),Mxy=G*Math.pow(el.t,3)/12*kxy;
+ if(el.tag==='skin-top'){const Ncomp=Math.max(0,-Nxx);maxUpperCompression=Math.max(maxUpperCompression,Ncomp);if(Ncomp>0){upperCompressionArea+=Ae;for(let i=0;i<3;i++)for(let j=0;j<3;j++)KgW[el.ids[i]][el.ids[j]]+=Ae*Ncomp*bb[i]*bb[j];}}
+ const face=(sgn)=>{const sx=Nxx/el.t+sgn*6*Mxx/(el.t*el.t),sy=Nyy/el.t+sgn*6*Myy/(el.t*el.t),txy=Nxy/el.t+sgn*6*Mxy/(el.t*el.t);return {sx,sy,txy,vm:Math.sqrt(Math.max(0,sx*sx-sx*sy+sy*sy+3*txy*txy))};};
+ const top=face(1),bot=face(-1),vm=Math.max(top.vm,bot.vm);maxVM=Math.max(maxVM,vm);maxTopVM=Math.max(maxTopVM,top.vm);maxBotVM=Math.max(maxBotVM,bot.vm);maxMembrane=Math.max(maxMembrane,Math.sqrt(Math.max(0,(Nxx/el.t)**2-(Nxx/el.t)*(Nyy/el.t)+(Nyy/el.t)**2+3*(Nxy/el.t)**2)));maxBend=Math.max(maxBend,Math.abs(6*Mxx/(el.t*el.t)),Math.abs(6*Myy/(el.t*el.t)),Math.abs(6*Mxy/(el.t*el.t)));
+ if(!stressByTag[el.tag]||vm>stressByTag[el.tag].vm)stressByTag[el.tag]={vm,top:top.vm,bottom:bot.vm};
+}
+const stressMPa=maxVM/1e6,stressStatus=Number.isFinite(stressMPa)?'pro-good':'pro-warn';
+// V69 reduced global eigenvalue indicator: Kww phi = lambda Kg(phi), with Kg assembled
+// from recovered upper-skin spanwise compression. Rotational/in-plane DOFs are condensed out by restriction, not a full shell eigenproblem.
+let globalBuckling={ok:false,lambda:Infinity,mu:0,dofs:0,compression:maxUpperCompression};
+try{
+ const wNodes=free.filter(d=>d%6===2).map(d=>Math.floor(d/6)),m=wNodes.length;
+ if(m>=3&&maxUpperCompression>1e-6){
+  const Kw=wNodes.map(i=>Float64Array.from(wNodes.map(j=>K[6*i+2][6*j+2]))),Kg=wNodes.map(i=>Float64Array.from(wNodes.map(j=>KgW[i][j])));
+  const chol=Array.from({length:m},()=>new Float64Array(m));let good=true;
+  for(let i=0;i<m&&good;i++)for(let j=0;j<=i;j++){let q=Kw[i][j];for(let k=0;k<j;k++)q-=chol[i][k]*chol[j][k];if(i===j){if(!(q>1e-18)){good=false;break;}chol[i][j]=Math.sqrt(q);}else chol[i][j]=q/chol[j][j];}
+  if(good){
+   const solveK=b=>{const z=new Float64Array(m),x=new Float64Array(m);for(let i=0;i<m;i++){let q=b[i];for(let j=0;j<i;j++)q-=chol[i][j]*z[j];z[i]=q/chol[i][i];}for(let i=m-1;i>=0;i--){let q=z[i];for(let j=i+1;j<m;j++)q-=chol[j][i]*x[j];x[i]=q/chol[i][i];}return x;};
+   let x=Float64Array.from({length:m},(_,i)=>Math.sin((i+1)*1.618));let norm=Math.hypot(...x);for(let i=0;i<m;i++)x[i]/=norm;
+   for(let it=0;it<90;it++){const g=new Float64Array(m);for(let i=0;i<m;i++)for(let j=0;j<m;j++)g[i]+=Kg[i][j]*x[j];const y=solveK(g),ny=Math.hypot(...y);if(!(ny>1e-20))break;for(let i=0;i<m;i++)x[i]=y[i]/ny;}
+   let nume=0,deno=0;for(let i=0;i<m;i++){let gx=0,kx=0;for(let j=0;j<m;j++){gx+=Kg[i][j]*x[j];kx+=Kw[i][j]*x[j];}nume+=x[i]*gx;deno+=x[i]*kx;}
+   const mu=nume/deno;if(mu>1e-14&&Number.isFinite(mu))globalBuckling={ok:true,lambda:1/mu,mu,dofs:m,compression:maxUpperCompression};
+  }
+ }
+}catch(_e){}
+const globalBucklingText=globalBuckling.ok?`λcr≈${fmt(globalBuckling.lambda,4)}؛ ضغط الجلد الأعلى المستعاد الأقصى ${fmt(globalBuckling.compression/1000,4)} kN/m؛ درجات حرية الانحناء ${globalBuckling.dofs}`:'لا يوجد ضغط انضغاطي علوي كافٍ أو تعذر تكوين مسألة ذاتية مستقرة.';
+
+// V68: classical linear eigenvalue buckling of an ideal simply-supported rectangular skin bay.
+// This is a separate panel eigenproblem, not a global shell geometric-stiffness eigen-solve.
+const bayA=L/ns,bayB=c/nc,Dpanel=E*Math.pow(ts,3)/(12*(1-nu*nu));let eigBest={lambda:Infinity,m:1,n:1,Ncr:0};
+for(let m=1;m<=256;m++)for(let n=1;n<=8;n++){const alpha=m/bayA,beta=n/bayB,Ncr=Dpanel*Math.PI*Math.PI*Math.pow(alpha*alpha+beta*beta,2)/(alpha*alpha),lambda=NxBuck>0?Ncr/NxBuck:Infinity;if(Ncr<eigBest.Ncr||eigBest.Ncr===0)eigBest={lambda,m,n,Ncr};}
+const bucklingFactor=NxBuck>0?eigBest.Ncr/NxBuck:Infinity,bucklingText=NxBuck===0?'أدخل قيمة Nₓ موجبة لفحص معامل الحمل الحرج.':`Ncr=${fmt(eigBest.Ncr/1000,4)} kN/m، λcr=${fmt(bucklingFactor,4)}، النمط (m,n)=(${eigBest.m},${eigBest.n})`;
+
+const maxTop=nodes.reduce((m,p,i)=>p[0]>L*.95?Math.max(m,Math.abs(u[6*i+2])):m,0),status=eErr<1e-5&&balance<1?'pro-good':'pro-warn';
+const W=560,H=210,scale=420/L,poly=nodes.filter(p=>Math.abs(p[2]-h/2)<1e-8).slice(0,40).map(p=>`${40+p[0]*scale},${90-p[1]*120/c}`).join(' ');
+let resultHtml = `<div class="pro-result"><strong>حل FEM القشري ثلاثي الأبعاد — شبكة مثلثية مسطحة مترابطة</strong><svg viewBox="0 0 ${W} ${H}" style="width:100%;background:#081522;border-radius:10px"><path d="M40 90 L460 90" stroke="#6e849a" stroke-dasharray="4 4"/><path d="${poly}" fill="none" stroke="#39c8f0" stroke-width="2"/><text x="40" y="190" fill="#dce8f5" font-size="11">الجذر المثبت</text><text x="460" y="190" fill="#dce8f5" text-anchor="end" font-size="11">طرف الجناح</text><text x="280" y="22" fill="#dce8f5" text-anchor="middle" font-size="12">إسقاط علوي للشبكة القشرية — ${tris.length} عنصر</text></svg><table class="pro-table"><tr><td>العقد / العناصر المثلثية</td><td>${nodes.length} / ${tris.length}</td></tr><tr><td>درجات الحرية الكلية / الحرة</td><td>${nd} / ${free.length}</td></tr><tr><td>ألواح الجلد والجسور والأضلاع</td><td>${tris.filter(x=>x.tag.startsWith('skin')).length} / ${tris.filter(x=>x.tag==='web').length} / ${tris.filter(x=>x.tag==='rib').length}</td></tr><tr><td>أقصى إزاحة انتقالية ثلاثية الأبعاد</td><td>${fmt(maxDisp*1000,6)} mm</td></tr><tr><td>أقصى إزاحة رأسية عند الطرف</td><td>${fmt(tip*1000,6)} mm</td></tr><tr><td>أقصى مقدار دوران عقدي</td><td>${fmt(maxRot,8)} rad</td></tr><tr><td>الحمل الرأسي المطبق / رد فعل الجذر</td><td>${fmt(load,3)} / ${fmt(rz,3)} N</td></tr><tr><td>خطأ اتزان القوة الرأسية</td><td>${fmt(balance,7)} %</td></tr><tr><td>طاقة الانفعال / نصف العمل الخارجي</td><td>${fmt(energy,7)} / ${fmt(work/2,7)} J</td></tr><tr><td>فرق الطاقة النسبي</td><td>${fmt(eErr*100,8)} %</td></tr><tr><td>أقصى فون ميزس على وجهي العناصر</td><td>${fmt(stressMPa,4)} MPa</td></tr><tr><td>أقصى فون ميزس: الوجه العلوي / السفلي</td><td>${fmt(maxTopVM/1e6,4)} / ${fmt(maxBotVM/1e6,4)} MPa</td></tr><tr><td>مؤشر إجهاد الغشاء / الانحناء الأقصى</td><td>${fmt(maxMembrane/1e6,4)} / ${fmt(maxBend/1e6,4)} MPa</td></tr><tr><td>استعادة الإجهادات</td><td>مثلثية، عند وجهي كل عنصر، مع فون ميزس</td></tr><tr><td>انبعاج عالمي مختزل مستخرج من حل الجناح</td><td>${globalBucklingText}</td></tr><tr><td>فحص انبعاج لوح الجلد (حل ذاتي تحليلي)</td><td>${bucklingText}</td></tr><tr><td>أبعاد حجرة اللوح / السماكة</td><td>${fmt(bayA,4)} × ${fmt(bayB,4)} m / ${fmt(ts*1000,3)} mm</td></tr></table><p class="${NxBuck===0?'pro-warn':bucklingFactor>=1?'pro-good':'pro-danger'}">${NxBuck===0?'فحص الانبعاج غير مفعّل لأن الضغط الانضغاطي المفترض يساوي صفراً.':bucklingFactor>=1?'المعامل التحليلي أكبر من 1 في نموذج اللوح المثالي؛ يلزم تحقق مستقل.':'المعامل التحليلي أقل من 1: اللوح المثالي يتجاوز حد الانبعاج قبل الحمل المفترض.'}</p><p class="${status}">${balance<1&&eErr<1e-5?'اجتاز الحل فحص اتزان الحمل والطاقة الداخلية ضمن الحدود العددية المحددة.':'راجع الاتزان والطاقة؛ قد توجد حساسية عددية أو مشكلة في تثبيت الشبكة.'}</p><p class="pro-warn">تحديث V69: أضيف مؤشر انبعاج عالمي مختزل لمركبة الانحناء، يجمع الصلابة الهندسية من ضغط الجلد العلوي المستعاد من حل FEM نفسه ويقدّر معامل الحمل الحرج بمسألة ذاتية تكرارية. هذا ليس انبعاجاً كاملاً بست درجات حرية ولا يتضمن تكاثفاً دقيقاً للدورانات أو تأثيرات القص/الالتواء. كما أضيف فحص ذاتي تحليلي خطي مستقل لانبعاج لوح الجلد المستطيل البسيط الارتكاز بين الأضلاع، مع البحث عن النمط الحرج (m,n) ومعامل الحمل λcr تحت ضغط انضغاطي طولي يدخله المستخدم. هذا ليس تحليل قيم ذاتية عالمي لمصفوفة القشرة أما الفحص اللوحي التحليلي فيستخدم ضغطاً مفترضاً منفصلاً ولا يستخرجه من حل الجناح؛ كما يهمل التثبيت المرن والتقويات والعيوب والإجهادات الثنائية واللاخطية. أضيف فحص تشخيصي للانبعاج مع إبقاء حدود صياغة المثلث منخفض الرتبة وقفل القص قائمة. تحديث V67: استعادة إجهادات الغشاء والانحناء على الوجهين العلوي والسفلي لكل عنصر، وحساب فون ميزس الأقصى ومؤشرات الغشاء والانحناء، مع فصل النتائج حسب الجلد والجسور والأضلاع. لا تزال الإجهادات قيم عناصر مستعادة من الحقل الخطي وليست معالجة لتفردات الحواف أو الوصلات. أضيفت دراسة حساسية شبكية فعلية بثلاث عمليات حل مستقلة مع تغيير تقسيمات الامتداد Ns ومقارنة إزاحة الطرف وإجهاد فون ميزس وطاقة الانفعال. هذا فحص تقارب اتجاهي على الامتداد فقط، وليس تقارباً كاملاً متعدد الاتجاهات. صياغة المثلث منخفضة الرتبة قد تعاني قفل القص وحساسية الشبكة؛ لا يوجد تحليل انبعاج كامل بست درجات حرية لمصفوفة القشرة، ولا لاخطية هندسية/مادية أو تماس أو وصلات مرنة أو تحليل مركبات. النتائج تعليمية أولية وليست اعتماداً إنشائياً.</p></div>`;
+if(!shellConvActive){
+ const nsInput=$('s3Ns'), originalNs=nsInput?nsInput.value:String(ns);
+ const levels=[Math.max(2,Math.min(3,ns-1)),Math.max(2,Math.min(3,ns-1))+1,Math.max(2,Math.min(3,ns-1))+2];
+ const rows=[];
+ shellConvActive=true;
+ try{
+  for(const level of levels){
+   if(nsInput)nsInput.value=String(level);
+   const html=tabs.wingbox_shell_fem_v65.calc();
+   const pick=(label)=>{const escaped=label.replace(/[.*+?^${}()|[\]\\]/g,'\\$&');const m=html.match(new RegExp('<tr><td>'+escaped+'</td><td>([^<]*)</td></tr>'));return m?parseFloat(m[1].replace(/,/g,'')):NaN;};
+   rows.push({ns:level,tip:pick('أقصى إزاحة رأسية عند الطرف'),stress:pick('أقصى فون ميزس على وجهي العناصر'),energy:pick('طاقة الانفعال / نصف العمل الخارجي')});
+  }
+ }catch(err){rows.length=0;}
+ finally{if(nsInput)nsInput.value=originalNs;shellConvActive=false;}
+ const valid=rows.length===3&&rows.every(r=>Number.isFinite(r.tip)&&Number.isFinite(r.stress)&&Number.isFinite(r.energy));
+ if(valid){
+  const rel=(a,b)=>Math.abs(b-a)/Math.max(Math.abs(b),1e-12)*100,dt=rel(rows[1].tip,rows[2].tip),ds=rel(rows[1].stress,rows[2].stress),de=rel(rows[1].energy,rows[2].energy);
+  const converged=dt<5&&ds<5&&de<5;
+  resultHtml+=`<section style="margin-top:14px;padding:12px;border:1px solid #426078;border-radius:10px"><strong>دراسة حساسية الشبكة V67 — ثلاث عمليات حل مستقلة</strong><p>تمت إعادة بناء وتجميع وحل النموذج ثلاث مرات، مع تغيير تقسيمات الامتداد Ns فقط، وتثبيت تقسيمات الوتر والأضلاع والمواد والأحمال.</p><table class="pro-table"><tr><th>Ns</th><th>إزاحة الطرف (mm)</th><th>فون ميزس (MPa)</th><th>طاقة الانفعال (J)</th></tr>${rows.map(r=>`<tr><td>${r.ns}</td><td>${fmt(r.tip,8)}</td><td>${fmt(r.stress,6)}</td><td>${fmt(r.energy,8)}</td></tr>`).join('')}</table><p>التغير بين أدق شبكتين: الإزاحة ${fmt(dt,4)}%، الإجهاد ${fmt(ds,4)}%، الطاقة ${fmt(de,4)}%.</p><p class="${converged?'pro-good':'pro-warn'}">${converged?'المؤشرات الثلاثة ضمن عتبة الحساسية العددية 5% بين آخر شبكتين؛ هذا مؤشر أولي وليس إثبات تقارب عام.':'لم تصل المؤشرات الثلاثة كلها إلى عتبة 5%؛ زد دقة الشبكة أو راجع صياغة العنصر قبل الاعتماد على النتائج.'}</p><p class="pro-warn">حدود الدراسة: التكرير على الامتداد فقط مع بقاء تقسيم الوتر والأضلاع ثابتاً؛ لا يوجد تقدير Richardson أو extrapolation ولا معالجة لقفل القص أو تفردات الإجهاد. لذلك لا تمثل شهادة تقارب أو تحققاً هندسياً.</p></section>`;
+ }else{
+  resultHtml+=`<p class="pro-warn">تعذر إكمال مستويات دراسة الحساسية الثلاثة ضمن حدود الحل المباشر؛ قلل تقسيمات الشبكة أو عدد الأضلاع ثم أعد الحساب.</p>`;
+ }
+}
+return resultHtml;
+}},
+
+ wingbox_shell_v64:{title:'محلل قشور صندوق الجناح: الالتواء والانبعاج — V64',desc:'نموذج هندسي لقفص جناح رقيق الجدار مغلق الخلية، مع حساب تدفق القص بطريقة Bredt–Batho، صلابة الالتواء وزاوية الفتل، ثم فحص انبعاج ألواح الجلد والجسور بين الأضلاع ومعيار تفاعل ضغط/قص. يعرض شبكة الجلد والعوارض والأضلاع. هذا نموذج تحليل مقاطع وألواح شبه تحليلي وليس محلل قشور ثلاثي الأبعاد عام أو اعتماداً إنشائياً.',fields:[['طول الجزء من الجناح L (m)','wbL',3.5,0.3,18,0.1],['عرض صندوق الجناح / الوتر البنيوي c (m)','wbC',0.42,0.08,2.5,0.01],['ارتفاع الصندوق h (m)','wbH',0.12,0.025,0.8,0.005],['سماكة الجلد العلوي والسفلي tₛ (mm)','wbTs',1.8,0.3,12,0.1],['سماكة الجسور الأمامية والخلفية tᵥ (mm)','wbTw',2.2,0.3,15,0.1],['معامل يونغ E (GPa)','wbE',70,1,250,1],['نسبة بواسون ν','wbNu',0.33,0.05,0.49,0.01],['عزم الالتواء T (N·m)','wbT',900,0,150000,10],['قوة القص العمودية V (N)','wbV',3500,0,500000,10],['قوة الضغط المحورية N (N)','wbN',12000,0,1000000,100],['المسافة بين الأضلاع / طول اللوح a (m)','wbA',0.45,0.08,2.5,0.01],['معامل انبعاج الضغط kₛ','wbK',4,0.5,10,0.1],['إجهاد القص المسموح (MPa)','wbAllow',160,10,1000,5],['عدد بحور الأضلاع المرئية (2–12)','wbBays',6,2,12,1]],calc(){
+const L=num('wbL',3.5),c=num('wbC',.42),h=num('wbH',.12),ts=num('wbTs',1.8)/1000,tw=num('wbTw',2.2)/1000,E=num('wbE',70)*1e9,nu=num('wbNu',.33),T=num('wbT',900),V=num('wbV',3500),N=num('wbN',12000),a=num('wbA',.45),kb=num('wbK',4),tauAllow=num('wbAllow',160),bays=Math.round(num('wbBays',6));
+if(!(L>0&&c>0&&h>0&&ts>0&&tw>0&&E>0&&nu>0&&nu<.5&&T>=0&&V>=0&&N>=0&&a>0&&kb>0&&tauAllow>0&&bays>=2&&bays<=12))return '<p class="pro-danger">مدخلات غير صالحة؛ تحقق من الأبعاد والمواد والأحمال.</p>';
+const G=E/(2*(1+nu)),Am=c*h,compliance=2*c/ts+2*h/tw,J=4*Am*Am/compliance,qT=T/(2*Am),tauSkin=qT/ts,tauWebT=qT/tw,tauWebV=V/(2*h*tw),tauWeb=tauWebT+tauWebV,theta=T*L/(G*J),area=2*c*ts+2*h*tw,sigma=N/area;
+const plateBase=Math.PI*Math.PI*E/(12*(1-nu*nu)),kSkin=kb+5.34*Math.pow(c/a,2),kWeb=4+5.34*Math.pow(h/a,2),kShearSkin=5.34+4*Math.pow(Math.min(a,c)/Math.max(a,c),2),kShearWeb=5.34+4*Math.pow(Math.min(a,h)/Math.max(a,h),2),sigCrSkin=kSkin*plateBase*Math.pow(ts/c,2),sigCrWeb=kWeb*plateBase*Math.pow(tw/h,2),tauCrSkin=kShearSkin*plateBase*Math.pow(ts/c,2),tauCrWeb=kShearWeb*plateBase*Math.pow(tw/h,2);
+const skinUtil=Math.sqrt(Math.pow(sigma/Math.max(sigCrSkin,1),2)+Math.pow(tauSkin/Math.max(tauCrSkin,1),2)),webUtil=Math.sqrt(Math.pow(sigma/Math.max(sigCrWeb,1),2)+Math.pow(tauWeb/Math.max(tauCrWeb,1),2)),util=Math.max(skinUtil,webUtil),reserve=1/Math.max(util,1e-12),tauMax=Math.max(tauSkin,tauWeb),tauReserve=tauAllow/Math.max(tauMax/1e6,1e-12);
+const W=600,H=265,x0=58,y0=36,pw=480,ph=150,dx=pw/bays,skinCol=tauSkin>tauAllow*1e6?'#ef5555':'#39a9e8',webCol=tauWeb>tauAllow*1e6?'#ef5555':'#f2a84b';let mesh='';for(let i=0;i<bays;i++){const x=x0+i*dx;mesh+=`<rect x="${x}" y="${y0}" width="${dx}" height="${ph}" fill="${skinCol}" fill-opacity=".13" stroke="#5e9fca" stroke-width="1"/><line x1="${x}" y1="${y0}" x2="${x}" y2="${y0+ph}" stroke="#e8c46b" stroke-width="3"/><line x1="${x}" y1="${y0+ph/2}" x2="${x+dx}" y2="${y0+ph/2}" stroke="#8fb7d8" stroke-dasharray="3 3"/>`;}
+const svg=`<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="شبكة صندوق جناح مع الجلد والجسور والأضلاع" style="width:100%;background:#081522;border-radius:10px"><text x="${W/2}" y="19" fill="#dce8f5" text-anchor="middle" font-size="12">شبكة ألواح صندوق الجناح — عرض تخطيطي</text><rect x="${x0}" y="${y0}" width="${pw}" height="${ph}" fill="none" stroke="${skinCol}" stroke-width="7"/><line x1="${x0}" y1="${y0}" x2="${x0+pw}" y2="${y0}" stroke="${skinCol}" stroke-width="7"/><line x1="${x0}" y1="${y0+ph}" x2="${x0+pw}" y2="${y0+ph}" stroke="${skinCol}" stroke-width="7"/><line x1="${x0}" y1="${y0}" x2="${x0}" y2="${y0+ph}" stroke="${webCol}" stroke-width="7"/><line x1="${x0+pw}" y1="${y0}" x2="${x0+pw}" y2="${y0+ph}" stroke="${webCol}" stroke-width="7"/>${mesh}<text x="${x0}" y="${y0+ph+22}" fill="#dce8f5" font-size="10">جذر الجناح</text><text x="${x0+pw}" y="${y0+ph+22}" fill="#dce8f5" text-anchor="end" font-size="10">اتجاه الطرف</text><text x="${x0+pw/2}" y="${H-25}" fill="#e8c46b" text-anchor="middle" font-size="11">الأضلاع العرضية — ${bays+1} محطات</text><text x="${x0+pw/2}" y="${y0+ph/2+4}" fill="#dce8f5" text-anchor="middle" font-size="11">خلية مغلقة واحدة • جلد علوي/سفلي • جسران</text></svg>`;
+const status=util<1?'pro-good':'pro-warn';return `<div class="pro-result"><strong>نتائج الالتواء وانبعاج ألواح القشرة</strong>${svg}<table class="pro-table"><tr><td>مساحة الخلية المغلقة Aₘ</td><td>${fmt(Am,5)} m²</td></tr><tr><td>معامل القص G</td><td>${fmt(G/1e9,3)} GPa</td></tr><tr><td>ثابت الالتواء الرقيق J</td><td>${fmt(J,8)} m⁴</td></tr><tr><td>تدفق القص بسبب الالتواء q=T/(2Aₘ)</td><td>${fmt(qT,2)} N/m</td></tr><tr><td>إجهاد قص الجلد τₛ</td><td>${fmt(tauSkin/1e6,3)} MPa</td></tr><tr><td>إجهاد قص الجسرين المركب τᵥ</td><td>${fmt(tauWeb/1e6,3)} MPa</td></tr><tr><td>زاوية الفتل على طول الجزء</td><td>${fmt(theta*180/Math.PI,4)}°</td></tr><tr><td>إجهاد الضغط المحوري الاسمي</td><td>${fmt(sigma/1e6,3)} MPa</td></tr><tr><td>إجهاد الانبعاج الحرج للجلد</td><td>${fmt(sigCrSkin/1e6,2)} MPa</td></tr><tr><td>إجهاد الانبعاج الحرج للجسر</td><td>${fmt(sigCrWeb/1e6,2)} MPa</td></tr><tr><td>معاملات اللوح الفعالة (ضغط الجلد/الجسر)</td><td>${fmt(kSkin,3)} / ${fmt(kWeb,3)}</td></tr><tr><td>تباعد الأضلاع المستخدم</td><td>${fmt(a,3)} m</td></tr><tr><td>قص حرج للجلد / الجسر</td><td>${fmt(tauCrSkin/1e6,2)} / ${fmt(tauCrWeb/1e6,2)} MPa</td></tr><tr><td>مؤشر تفاعل الانبعاج للجلد / الجسر</td><td>${fmt(skinUtil,4)} / ${fmt(webUtil,4)}</td></tr><tr><td>معامل الاحتياط ضد الانبعاج (تقريبي)</td><td>${fmt(reserve,3)}</td></tr><tr><td>احتياط إجهاد القص إلى القيمة المسموحة</td><td>${fmt(tauReserve,3)}</td></tr><tr><td>مساحة مقطع الجدار الرقيق المكافئة</td><td>${fmt(area*1e6,2)} mm²</td></tr></table><p class="${status}">${util<1?'مؤشر التفاعل أقل من 1 ضمن الفرضيات المدخلة؛ هذه نتيجة فحص أولي فقط.':'تجاوز مؤشر التفاعل الواحد؛ راجع السماكات والمسافات بين الأضلاع والأحمال.'}</p><p class="pro-warn">حدود V64: صندوق جناح رقيق الجدار أحادي الخلية، جدران مستقيمة وسماكات ثابتة، مادة متجانسة مرنة خطياً، تشوه صغير، والتواء Saint-Venant وفق Bredt–Batho. فحص الانبعاج يستخدم علاقات ألواح مستطيلة مبسطة ومعاملات k المدخلة/المفترضة؛ توزيع القص العمودي على الجسرين تقريبي. الرسم شبكة تخطيطية وليس شبكة عناصر قشرية ثلاثية الأبعاد محلولة. لا يحسب وصلات/فتحات/تدرج سماكات/التواء هندسي/إجهادات محلية أو ما بعد الانبعاج. يلزم محلل قشري عام مستقل والتحقق التجريبي قبل أي استخدام تصميمي.</p></div>`}},
+ airframe_fem_v63:{title:'محلل العناصر المحددة لهيكل الطائرة — V63',desc:'محلل شبكي فعلي أحادي البعد بعناصر عارضة Euler–Bernoulli ثنائية العقد (إزاحة ودوران لكل عقدة). اختر تمثيل الجناح كعارضة مستطيلة مكافئة أو البدن كأنبوب دائري مجوف، ثم جمّع مصفوفة الصلابة العالمية وحل الحمل الموزع وحمل الطرف. يعرض شكل التشوه وخريطة إجهاد الانحناء مع اتزان رد الفعل وطاقة الانفعال.',fields:[['نوع العضو: 0 جناح مستطيل، 1 بدن أنبوبي','afType',0,0,1,1],['طول العضو / نصف باع الجناح L (m)','afL',5,0.5,35,0.1],['الحمل الموزع الكلي على العضو (N)','afQ',1800,0,200000,10],['حمل طرفي إضافي (N)','afTip',150,0,50000,10],['عرض الجناح المكافئ b (mm)','afB',220,20,2500,5],['ارتفاع العارضة المكافئ h (mm)','afH',90,5,800,2],['قطر البدن الخارجي D (mm)','afD',900,200,5000,10],['سماكة جدار البدن t (mm)','afT',18,2,200,1],['معامل يونغ E (GPa)','afE',70,1,250,1],['إجهاد الخضوع المرجعي Fy (MPa)','afFy',280,20,1500,5],['عدد عناصر الشبكة (2–32)','afN',12,2,32,1]],calc(){
+ const type=Math.round(num('afType',0)),L=num('afL',5),Q=num('afQ',1800),P=num('afTip',150),b=num('afB',220)/1000,h=num('afH',90)/1000,D=num('afD',900)/1000,t=num('afT',18)/1000,E=num('afE',70)*1e9,Fy=num('afFy',280),nel=Math.round(num('afN',12));
+ if(!([0,1].includes(type)&&L>0&&Q>=0&&P>=0&&b>0&&h>0&&D>0&&t>0&&t<D/2&&E>0&&Fy>0&&nel>=2&&nel<=32))return '<p class="pro-danger">مدخلات غير صالحة. تأكد من الأبعاد والحمل والخواص، وأن سماكة الأنبوب أقل من نصف قطره.</p>';
+ let A,I,section;if(type===0){A=b*h;I=b*h*h*h/12;section='مقطع مستطيل مكافئ للجناح / عارضة الصندوق';}else{const di=D-2*t;A=Math.PI*(D*D-di*di)/4;I=Math.PI*(Math.pow(D,4)-Math.pow(di,4))/64;section='أنبوب دائري مجوف مكافئ لبدن الطائرة';}
+ if(!(A>0&&I>0))return '<p class="pro-danger">تعذر تكوين خصائص المقطع؛ راجع أبعاده.</p>';
+ const nn=nel+1,nd=2*nn,Le=L/nel,K=Array.from({length:nd},()=>Array(nd).fill(0)),F=Array(nd).fill(0),elems=[];
+ for(let e=0;e<nel;e++){const q=E*I/(Le*Le*Le),ke=[[12*q,6*Le*q,-12*q,6*Le*q],[6*Le*q,4*Le*Le*q,-6*Le*q,2*Le*Le*q],[-12*q,-6*Le*q,12*q,-6*Le*q],[6*Le*q,2*Le*Le*q,-6*Le*q,4*Le*Le*q]],dof=[2*e,2*e+1,2*e+2,2*e+3];for(let i=0;i<4;i++)for(let j=0;j<4;j++)K[dof[i]][dof[j]]+=ke[i][j];const qLine=Q/L,fe=[-qLine*Le/2,-qLine*Le*Le/12,-qLine*Le/2,qLine*Le*Le/12];for(let i=0;i<4;i++)F[dof[i]]+=fe[i];elems.push({dof,ke,fe});}
+ F[nd-2]-=P;
+ // Cantilever root: both transverse displacement and rotation are fixed.
+ const fixed=new Set([0,1]),free=Array.from({length:nd},(_,i)=>i).filter(i=>!fixed.has(i)),M=free.map(i=>free.map(j=>K[i][j])),rhs=free.map(i=>F[i]);
+ for(let k=0;k<rhs.length;k++){let pivot=k;for(let r=k+1;r<rhs.length;r++)if(Math.abs(M[r][k])>Math.abs(M[pivot][k]))pivot=r;if(Math.abs(M[pivot][k])<1e-16)return '<p class="pro-danger">مصفوفة الصلابة مفردة؛ افحص القيود والشبكة والمقطع.</p>';[M[k],M[pivot]]=[M[pivot],M[k]];[rhs[k],rhs[pivot]]=[rhs[pivot],rhs[k]];const d=M[k][k];for(let j=k;j<rhs.length;j++)M[k][j]/=d;rhs[k]/=d;for(let r=0;r<rhs.length;r++){if(r===k)continue;const f=M[r][k];if(Math.abs(f)<1e-28)continue;for(let j=k;j<rhs.length;j++)M[r][j]-=f*M[k][j];rhs[r]-=f*rhs[k];}}
+ const u=Array(nd).fill(0);free.forEach((d,i)=>u[d]=rhs[i]);const reactions=[0,1].map(i=>K[i].reduce((a,v,j)=>a+v*u[j],0)-F[i]),totalLoad=Q+P,balance=Math.abs(reactions[0]-totalLoad)/Math.max(totalLoad,1)*100;
+ let maxDisp=0,maxStress=0,energy=0;for(let i=0;i<nn;i++)maxDisp=Math.max(maxDisp,Math.abs(u[2*i]));
+ const stressEls=[];for(let e=0;e<nel;e++){const el=elems[e],ue=el.dof.map(d=>u[d]),end=el.ke.map((row,i)=>row.reduce((a,v,j)=>a+v*ue[j],0)-el.fe[i]),moment=Math.max(Math.abs(end[1]),Math.abs(end[3])),stress=moment*(type===0?h/2:D/2)/I;maxStress=Math.max(maxStress,stress);stressEls.push({moment,stress});for(let i=0;i<4;i++)for(let j=0;j<4;j++)energy+=.5*ue[i]*el.ke[i][j]*ue[j];}
+ const fos=Fy*1e6/Math.max(maxStress,1e-12),work=.5*u.reduce((a,v,i)=>a+v*F[i],0),energyErr=Math.abs(energy-work)/Math.max(Math.abs(energy),1e-12)*100;
+ const W=560,H=230,pad=28,scaleX=(W-2*pad)/L,defScale=Math.min(70/Math.max(maxDisp,1e-12),160),pts=[];for(let i=0;i<nn;i++)pts.push([pad+i*Le*scaleX,H/2+u[2*i]*defScale]);const path=pts.map((p,i)=>(i?'L':'M')+p[0].toFixed(1)+','+p[1].toFixed(1)).join(' '),base=`<line x1="${pad}" y1="${H/2}" x2="${W-pad}" y2="${H/2}" stroke="#8296aa" stroke-dasharray="4 3"/>`,segments=stressEls.map((el,i)=>{const r=el.stress/Math.max(maxStress,1e-12),col=`rgb(${Math.round(45+205*r)},${Math.round(145-75*r)},${Math.round(220-185*r)})`,x1=pad+i*Le*scaleX,x2=pad+(i+1)*Le*scaleX;return `<line x1="${x1}" y1="${H/2}" x2="${x2}" y2="${H/2}" stroke="${col}" stroke-width="7"/>`;}).join('');
+ return `<div class="pro-result"><strong>حل FEM الشبكي — Euler–Bernoulli</strong><svg viewBox="0 0 ${W} ${H}" role="img" aria-label="شكل تشوه العارضة وخريطة الإجهاد" style="width:100%;background:#081522;border-radius:10px">${base}${segments}<path d="${path}" fill="none" stroke="#35d0ff" stroke-width="3"/><circle cx="${pad}" cy="${H/2}" r="5" fill="#ffad42"/><text x="${pad}" y="${H-12}" fill="#dce8f5" font-size="10">تثبيت</text><text x="${W-pad}" y="${H-12}" fill="#dce8f5" text-anchor="end" font-size="10">طرف حر</text><text x="${pad+8}" y="18" fill="#35d0ff" font-size="10">التشوه مكبّر بصرياً ×${fmt(defScale,1)}</text></svg><table class="pro-table"><tr><td>نوع العضو والمقطع</td><td>${section}</td></tr><tr><td>العقد / عناصر العارضة</td><td>${nn} / ${nel}</td></tr><tr><td>درجات الحرية الكلية / الحرة</td><td>${nd} / ${free.length}</td></tr><tr><td>مساحة المقطع A</td><td>${fmt(A*1e6,2)} mm²</td></tr><tr><td>عزم العطالة الثاني I</td><td>${fmt(I*1e12,3)} mm⁴</td></tr><tr><td>أقصى إزاحة طرفية</td><td>${fmt(maxDisp*1000,5)} mm</td></tr><tr><td>أقصى إجهاد انحناء مستعاد من قوى العناصر</td><td>${fmt(maxStress/1e6,3)} MPa</td></tr><tr><td>معامل الأمان الاسمي إلى Fy</td><td>${fmt(fos,3)}</td></tr><tr><td>رد الفعل الرأسي عند الجذر</td><td>${fmt(reactions[0],3)} N</td></tr><tr><td>رد الفعل العزمي عند الجذر</td><td>${fmt(reactions[1],3)} N·m</td></tr><tr><td>خطأ اتزان القوة الرأسية</td><td>${fmt(balance,7)} %</td></tr><tr><td>طاقة الانفعال / العمل الخارجي</td><td>${fmt(energy,5)} / ${fmt(work,5)} J</td></tr><tr><td>فرق الطاقة النسبي</td><td>${fmt(energyErr,7)} %</td></tr></table><p class="${balance<0.01&&energyErr<0.01?'pro-good':'pro-warn'}">${balance<0.01&&energyErr<0.01?'اجتاز الحل فحص الاتزان والطاقة الداخلي ضمن التسامح العددي.':'راجع فحوص الاتزان والطاقة؛ قد توجد حساسية عددية.'}</p><p class="pro-warn">حدود V63: عنصر عارضة Euler–Bernoulli خطي أحادي البعد، انحناء في مستوى واحد، مقطع ثابت، مادة متجانسة مرنة خطياً وتشوه صغير. تمثيل الجناح مستطيل مكافئ وتمثيل البدن أنبوب دائري مكافئ؛ لا توجد أجنحة ملتوية أو مقاطع متغيرة أو قشور/ألواح أو وصلات أو قص عرضي أو التواء أو انبعاج أو تعب أو لاخطية أو اقتران هوائي مرن. خريطة الإجهاد تقدير انحناء اسمي وليست تحليل إجهادات محلية. افحص تقارب الشبكة وقارن بحل مستقل؛ النتائج تعليمية وليست اعتماداً لتصميم طائرة.</p></div>`}},
+ aero_design_v60:{title:'محاكي الأداء الهوائي للجناح — V60',desc:'نموذج جناح محدود الاستطالة: ميل رفع مصحح بتأثير الاستطالة والانضغاط دون الصوتي، سحب مستحث، ضغط ديناميكي، رينولدز، ماخ، هامش الانهيار، وتوزيع ضغط تقريبي على المقطع. النتائج تحليلية تعليمية وليست CFD ثلاثي الأبعاد أو بيانات نفق هوائي.',fields:[['سرعة الطيران V (m/s)','v60V',32,3,220,.5],['كثافة الهواء ρ (kg/m³)','v60Rho',1.225,.25,1.3,.005],['زاوية الهجوم α (درجة)','v60Alpha',5,-8,24,.25],['مساحة الجناح S (m²)','v60S',.8,.08,20,.01],['باع الجناح b (m)','v60B',2.2,.4,20,.05],['الوتر المتوسط c (m)','v60C',.36,.05,3,.01],['كتلة الطائرة (kg)','v60Mass',3,.1,250,.1],['سحب صفري CD0','v60CD0',.032,.008,.15,.001],['كفاءة أوزوالد e','v60E',.82,.55,1,.01],['معامل الرفع الأقصى CLmax','v60CLmax',1.45,.5,2.4,.01]],calc(){
+const V=num('v60V',32),rho=num('v60Rho',1.225),alpha=num('v60Alpha',5),S=num('v60S',.8),b=num('v60B',2.2),c=num('v60C',.36),mass=num('v60Mass',3),cd0=num('v60CD0',.032),e=num('v60E',.82),clmax=num('v60CLmax',1.45);
+if(!(V>0&&rho>0&&S>0&&b>0&&c>0&&mass>0&&cd0>0&&e>.3&&e<=1&&clmax>.2))return '<p class="pro-danger">مدخلات غير صالحة. تحقق من السرعة والأبعاد والكتلة والكفاءة.</p>';
+const AR=b*b/S,mu=1.7894e-5*Math.pow(288.15/(288.15),1.5)*(288.15+110.4)/(288.15+110.4),Re=rho*V*c/mu,a0=2*Math.PI, a=a0/(1+a0/(Math.PI*e*AR)),T=288.15,Mach=V/Math.sqrt(1.4*287.05*T),beta=Math.sqrt(Math.max(.15,1-Math.min(Mach,.85)**2)),aComp=a/(Mach<.7?beta:Math.sqrt(1-.7*.7)),alphaRad=alpha*Math.PI/180,clLinear=aComp*alphaRad,alphaStall=clmax/aComp,stallRatio=Math.abs(clLinear)/clmax,cl=clmax*Math.tanh(clLinear/clmax),q=.5*rho*V*V,k=1/(Math.PI*e*AR),cdInd=k*cl*cl,cd=cd0+cdInd, lift=q*S*cl,drag=q*S*cd,weight=mass*9.80665,ld=lift/Math.max(drag,1e-9),ws=weight/S;
+const pts=[];for(let i=0;i<=24;i++){const x=.03+.94*i/24,shape=Math.sqrt((1-x)/x),base= Math.min(5,Math.max(-5,2*(alphaRad+0.025)*shape));const cpu=-(base+0.18*Math.sin(Math.PI*x)),cpl=base-0.18*Math.sin(Math.PI*x);pts.push({x,cpu,cpl});}
+const X=x=>55+x*430,Y=v=>145-v*13,upper=pts.map((p,i)=>(i?'L':'M')+X(p.x).toFixed(1)+','+Y(p.cpu).toFixed(1)).join(' '),lower=pts.map((p,i)=>(i?'L':'M')+X(p.x).toFixed(1)+','+Y(p.cpl).toFixed(1)).join(' ');
+const svg=`<svg viewBox="0 0 520 205" role="img" aria-label="توزيع ضغط تقريبي على المقطع" style="width:100%;background:#071522;border-radius:10px"><line x1="55" y1="145" x2="490" y2="145" stroke="#789"/><line x1="55" y1="25" x2="55" y2="175" stroke="#789"/><path d="${upper}" fill="none" stroke="#35d0ff" stroke-width="2.5"/><path d="${lower}" fill="none" stroke="#ffad42" stroke-width="2.5"/><text x="60" y="17" fill="#35d0ff" font-size="11">Cp العلوي</text><text x="155" y="17" fill="#ffad42" font-size="11">Cp السفلي</text><text x="460" y="164" fill="#9fb3cc" font-size="10">x/c</text><text x="8" y="30" fill="#9fb3cc" font-size="10">−Cp</text><text x="58" y="190" fill="#9fb3cc" font-size="10">0</text><text x="470" y="190" fill="#9fb3cc" font-size="10">1</text></svg>`;
+const warnings=[];if(Mach>=.7)warnings.push('ماخ مرتفع نسبياً: تصحيح الانضغاط المستخدم محدود ولا يمثل الجريان العابر للصوت أو الصدمات.');if(stallRatio>.85)warnings.push('الزاوية قريبة من حد الرفع الأقصى؛ نموذج tanh يخفف الرفع بسلاسة لكنه لا يتنبأ بانفصال الجريان الحقيقي.');if(lift<weight)warnings.push('قوة الرفع المحسوبة أقل من الوزن في الحالة المدخلة؛ لا يتحقق اتزان الارتفاع وفق هذه النقطة.');
+return `<div class="pro-result"><strong>نتائج الجناح المحدود</strong><table class="pro-table"><tr><td>الضغط الديناميكي q</td><td>${fmt(q)} Pa</td></tr><tr><td>نسبة الاستطالة AR</td><td>${fmt(AR,2)}</td></tr><tr><td>معامل الرفع CL</td><td>${fmt(cl,3)}</td></tr><tr><td>قوة الرفع L</td><td>${fmt(lift)} N</td></tr><tr><td>قوة السحب D</td><td>${fmt(drag)} N</td></tr><tr><td>السحب المستحث CDi</td><td>${fmt(cdInd,4)}</td></tr><tr><td>نسبة L/D</td><td>${fmt(ld,2)}</td></tr><tr><td>الحمل السطحي</td><td>${fmt(ws,1)} N/m²</td></tr><tr><td>Reynolds</td><td>${fmt(Re,0)}</td></tr><tr><td>Mach</td><td>${fmt(Mach,3)}</td></tr><tr><td>زاوية الانهيار التقريبية</td><td>${fmt(alphaStall*180/Math.PI,1)}°</td></tr><tr><td>نسبة الرفع إلى CLmax</td><td>${fmt(stallRatio*100,1)}%</td></tr></table><strong>توزيع ضغط المقطع (تقريبي)</strong>${svg}${warnings.map(w=>'<p class="pro-warn">'+w+'</p>').join('')}<p class="pro-warn">حدود الدقة: نموذج جناح محدود شبه تجريبي، جو ISA عند مستوى البحر للزوجة وسرعة الصوت، ومقطع رقيق تقريبي. لا يحل معادلات Navier–Stokes ولا يحسب طبقة حدية أو انفصالاً أو دوامات طرفية ثلاثية الأبعاد. يستخدم للتعلم والمقارنة الأولية فقط.</p></div>`}},
+ aircraft_design_v60:{title:'المصمم الهندسي البارامتري للطائرات — V60',desc:'مخطط جناح شبه منحرف قابل للتعديل مع حساب مساحة الجناح ونسبة الاستطالة والوتر المتوسط وموقعه ونسبة التضاؤل وسهم الجناح وحجم الذيل. عدّل الأبعاد ثم أعد الحساب لمشاهدة المخطط والنتائج مباشرة.',fields:[['باع الجناح الكامل b (m)','d60B',10,1,60,.1],['وتر الجذر Cr (m)','d60Cr',2.2,.3,8,.05],['وتر الطرف Ct (m)','d60Ct',.9,.15,5,.05],['سهم الجناح عند ربع الوتر (درجة)','d60Sweep',25,-5,55,.5],['طول جسم الطائرة (m)','d60Fuselage',12,2,80,.1],['ذراع الذيل من الجناح (m)','d60TailArm',4,1,30,.1],['مساحة الذيل الأفقي (m²)','d60St',2.1,.1,20,.05],['مساحة الذيل العمودي (m²)','d60Sv',1.1,.1,12,.05],['كتلة التصميم (kg)','d60Mass',1800,20,250000,10]],calc(){
+const b=num('d60B',10),cr=num('d60Cr',2.2),ct=num('d60Ct',.9),sweep=num('d60Sweep',25),fus=num('d60Fuselage',12),lt=num('d60TailArm',4),St=num('d60St',2.1),Sv=num('d60Sv',1.1),mass=num('d60Mass',1800);
+if(!(b>0&&cr>0&&ct>0&&fus>0&&lt>0&&St>0&&Sv>0&&mass>0))return '<p class="pro-danger">كل الأبعاد والمساحات والكتلة يجب أن تكون موجبة.</p>';
+const S=b*(cr+ct)/2,AR=b*b/S,lambda=ct/cr,mac=2/3*cr*(1+lambda+lambda*lambda)/(1+lambda),yMac=b/6*(1+2*lambda)/(1+lambda),sweepLE=Math.atan(Math.tan(sweep*Math.PI/180)+.25*(cr-ct)/(b/2))*180/Math.PI,xcg=.25*mac,wingLoad=mass*9.80665/S,Vh=St*lt/(S*mac),Vv=Sv*lt/(S*b);
+const scale=Math.min(31,190/(b/2),360/Math.max(cr,ct)),mid=260,rootY=32,tipY=32+b/2*scale,rootX=mid-cr*scale/2,tipX=mid-(cr-ct)/2*scale-b/2*Math.tan(sweep*Math.PI/180)*scale-ct*scale/2;
+const poly=`${mid-cr*scale/2},${rootY} ${mid+cr*scale/2},${rootY} ${mid+(cr-ct)/2*scale+b/2*Math.tan(sweep*Math.PI/180)*scale+ct*scale/2},${tipY} ${mid-(cr-ct)/2*scale-b/2*Math.tan(sweep*Math.PI/180)*scale-ct*scale/2},${tipY}`;
+const svg=`<svg viewBox="0 0 520 245" role="img" aria-label="مخطط علوي لجناح شبه منحرف" style="width:100%;background:#071522;border-radius:10px"><polygon points="${poly}" fill="#1e7598" fill-opacity=".62" stroke="#55d9ff" stroke-width="2"/><rect x="${mid-7}" y="20" width="14" height="${tipY-10}" rx="6" fill="#d5e4ef" opacity=".8"/><line x1="${mid}" y1="18" x2="${mid}" y2="${tipY+15}" stroke="#789" stroke-dasharray="4 4"/><line x1="${mid-cr*scale/2}" y1="${rootY-9}" x2="${mid+cr*scale/2}" y2="${rootY-9}" stroke="#ffb44b"/><text x="${mid}" y="15" fill="#ffb44b" text-anchor="middle" font-size="11">وتر الجذر Cr</text><text x="${mid}" y="${tipY+30}" fill="#9fb3cc" text-anchor="middle" font-size="11">نصف الباع b/2 = ${(b/2).toFixed(2)} m</text><text x="12" y="230" fill="#9fb3cc" font-size="10">مخطط هندسي مبسط — ليس ملف CAD تصنيعياً</text></svg>`;
+const notes=[];if(lambda>1)notes.push('وتر الطرف أكبر من وتر الجذر؛ تحقق من أن هذا مقصود في تخطيط الجناح.');if(AR<4)notes.push('نسبة الاستطالة منخفضة نسبياً وقد تزيد السحب المستحث.');if(AR>18)notes.push('نسبة الاستطالة مرتفعة؛ راجع الانحناء والصلابة الإنشائية للجناح.');
+return `<div class="pro-result"><strong>المخطط البارامتري</strong>${svg}<table class="pro-table"><tr><td>مساحة الجناح S</td><td>${fmt(S,3)} m²</td></tr><tr><td>نسبة الاستطالة AR</td><td>${fmt(AR,2)}</td></tr><tr><td>نسبة التضاؤل λ</td><td>${fmt(lambda,3)}</td></tr><tr><td>الوتر الهوائي المتوسط MAC</td><td>${fmt(mac,3)} m</td></tr><tr><td>موضع MAC من محور الجسم</td><td>${fmt(yMac,3)} m</td></tr><tr><td>سهم الحافة الأمامية التقريبي</td><td>${fmt(sweepLE,1)}°</td></tr><tr><td>الحمل السطحي</td><td>${fmt(wingLoad,1)} N/m²</td></tr><tr><td>معامل حجم الذيل الأفقي Vh</td><td>${fmt(Vh,3)}</td></tr><tr><td>معامل حجم الذيل العمودي Vv</td><td>${fmt(Vv,3)}</td></tr><tr><td>أبعاد جسم الطائرة / ذراع الذيل</td><td>${fmt(fus,2)} / ${fmt(lt,2)} m</td></tr></table>${notes.map(x=>'<p class="pro-warn">'+x+'</p>').join('')}<p class="pro-warn">ملاحظة هندسية: هذه حسابات تخطيط أولي لجناح شبه منحرف وذيل تقليدي. لا تتضمن سماكة المقطع أو الالتواء الهندسي أو توزيع الرفع ثلاثي الأبعاد أو أحمال المناورة أو تفاصيل الوصلات. يلزم تحليل إنشائي وديناميكي مستقل قبل أي استخدام واقعي.</p></div>`}},
  aero:{title:'مختبر الديناميكا الهوائية',desc:'حسابات الضغط الديناميكي والرفع والسحب ورقم رينولدز وماخ باستخدام نموذج شبه تجريبي.',fields:[['سرعة الطيران V (m/s)','v',25,.1,180,.5],['كثافة الهواء ρ (kg/m³)','rho',1.225,.2,1.3,.005],['الارتفاع (m)','aeroAlt',0,0,20000,50],['مساحة الجناح S (m²)','s',.8,.05,8,.01],['معامل الرفع CL','cl',.65,-.2,2.2,.01],['معامل السحب CD','cd',.045,.005,.5,.001],['الوتر المتوسط c (m)','chord',.22,.04,1.5,.01]],calc(){let v=num('v',25),rho=num('rho',1.225),alt=num('aeroAlt',0),T=alt<=11000?288.15-.0065*alt:216.65,S=num('s',.8),cl=num('cl',.65),cd=num('cd',.045),c=num('chord',.22),q=.5*rho*v*v,L=q*S*cl,D=q*S*cd,mu=1.716e-5*Math.pow(T/273.15,1.5)*(273.15+110.4)/(T+110.4),Re=rho*v*c/mu,a=Math.sqrt(1.4*287.05*T);return `<div class="pro-result"><strong>نتائج الحالة الهوائية</strong><table class="pro-table"><tr><td>الضغط الديناميكي q</td><td>${fmt(q)} Pa</td></tr><tr><td>قوة الرفع L</td><td>${fmt(L)} N</td></tr><tr><td>قوة السحب D</td><td>${fmt(D)} N</td></tr><tr><td>نسبة L/D</td><td>${fmt(L/Math.max(D,.0001))}</td></tr><tr><td>Reynolds</td><td>${fmt(Re,0)}</td></tr><tr><td>درجة حرارة ISA عند الارتفاع</td><td>${fmt(T-273.15)} °C</td></tr><tr><td>Mach تقريبي</td><td>${fmt(v/a,3)}</td></tr></table></div>`}},
  wing:{title:'تصميم الجناح وحمولة السطح',desc:'تقدير سرعة الانهيار، معامل الرفع المطلوب، الاستطالة، وحمل الجناح. يفترض النموذج جناحاً ثابتاً وتدفقاً غير مضغوط.',fields:[['الكتلة الكلية (kg)','wm',3,.2,80,.1],['مساحة الجناح (m²)','ws',.8,.08,12,.01],['الباع (m)','span',1.8,.3,8,.05],['معامل الرفع الأقصى CLmax','clmax',1.35,.5,2.2,.01],['كثافة الهواء (kg/m³)','wrho',1.225,.2,1.3,.005],['معامل الرفع عند التحليق','wcl',.65,.1,1.5,.01]],calc(){let m=num('wm',3),S=num('ws',.8),b=num('span',1.8),cm=num('clmax',1.35),rho=num('wrho',1.225),cl=num('wcl',.65),W=m*9.80665,load=m/S,vs=Math.sqrt(2*W/(rho*S*cm)),vc=Math.sqrt(2*W/(rho*S*cl)),AR=b*b/S;return `<div class="pro-result"><strong>نتائج هندسة الجناح</strong><table class="pro-table"><tr><td>تحميل الجناح</td><td>${fmt(load)} kg/m²</td></tr><tr><td>سرعة الانهيار النظرية</td><td>${fmt(vs)} m/s</td></tr><tr><td>سرعة توازن الرفع</td><td>${fmt(vc)} m/s</td></tr><tr><td>نسبة الاستطالة AR</td><td>${fmt(AR)}</td></tr><tr><td>الوزن</td><td>${fmt(W)} N</td></tr></table></div>`}},
  power:{title:'مطابقة منظومة الدفع والطاقة',desc:'تقدير تيار البطارية، القدرة الكهربائية، الدفع إلى الوزن، وزمن التحليق النظري من مواصفات المنظومة.',fields:[['جهد البطارية (V)','pv',14.8,3,60,.1],['السعة (mAh)','mah',5000,300,30000,100],['عدد خلايا LiPo','cells',4,1,14,1],['تيار المحرك/المنظومة (A)','amps',35,1,250,.5],['الدفع الأقصى الكلي (N)','thrust',55,1,500,1],['كتلة الطائرة (kg)','pmass',3,.2,80,.1],['نسبة السعة المستخدمة','usable',.8,.4,.9,.01]],calc(){let V=num('pv',14.8),cells=num('cells',4),nominalV=cells*3.7,voltageDelta=Math.abs(V-nominalV)/nominalV,Ah=num('mah',5000)/1000,A=num('amps',35),T=num('thrust',55),m=num('pmass',3),u=num('usable',.8),P=V*A,tw=T/(m*9.80665),mins=Ah*u/Math.max(A,.1)*60,Wh=V*Ah*u;return `<div class="pro-result"><strong>تحليل الدفع والطاقة</strong><table class="pro-table"><tr><td>الجهد الاسمي حسب عدد الخلايا (${cells}S)</td><td>${fmt(nominalV)} V</td></tr><tr><td>الجهد المدخل</td><td>${fmt(V)} V</td></tr><tr><td>القدرة الكهربائية</td><td>${fmt(P)} W</td></tr><tr><td>الطاقة القابلة للاستخدام</td><td>${fmt(Wh)} Wh</td></tr><tr><td>الدفع/الوزن</td><td>${fmt(tw,3)}</td></tr><tr><td>زمن نظري عند التيار المدخل</td><td>${fmt(mins)} min</td></tr><tr><td>القدرة النوعية</td><td>${fmt(P/m)} W/kg</td></tr></table><p class="${voltageDelta>0.08?'pro-danger':'pro-good'}">${voltageDelta>0.08?'تحذير: الجهد المدخل لا يتوافق مع الجهد الاسمي التقريبي لعدد الخلايا. تحقق من البطارية قبل اعتماد الحساب.':'الجهد متوافق تقريبياً مع عدد الخلايا.'}</p><p class="${tw>=1.5?'pro-good':'pro-warn'}">${tw>=1.5?'هامش دفع أولي جيد للنموذج المدخل':'هامش الدفع محدود؛ راجع الكتلة والدفع المقاس فعلياً'}</p></div>`}},
@@ -4027,6 +4401,34 @@ shell_bending_grid_fea:{title:'مختبر شبكة انحناء القشرة ا�
  const pass=Number.isFinite(maxW)&&Number.isFinite(maxVM)&&maxW>=0&&balance<1e-6&&energyErr<1e-5;
  return `<div class="pro-result"><strong>حل شبكة صفيحة MITC4 V45 — Mindlin–Reissner</strong><table class="pro-table"><tr><td>العناصر الرباعية</td><td>${nx*ny}</td></tr><tr><td>العقد</td><td>${nn}</td></tr><tr><td>درجات الحرية الكلية</td><td>${nd}</td></tr><tr><td>درجات الحرية الحرة بعد التثبيت</td><td>${clamped}</td></tr><tr><td>شرط الحافة</td><td>${bc===0?'تثبيت كامل: w=θx=θy=0':'ارتكاز بسيط: w=0 والدورانات حرة'}</td></tr><tr><td>نوع الحمل</td><td>${loadMode===0?'ضغط موزع منتظم':'قوة نقطية عند أقرب عقدة للمركز'}</td></tr><tr><td>الحمل الكلي المطبق</td><td>${fmt(totalLoad,3)} N</td></tr><tr><td>مجموع ردود الأفعال الرأسية</td><td>${fmt(reactionZ,6)} N</td></tr><tr><td>خطأ اتزان القوة الرأسية</td><td>${fmt(balance,7)} %</td></tr><tr><td>أقصى إزاحة عمودية |w|</td><td>${fmt(avgW,6)} mm</td></tr><tr><td>إزاحة العقدة المركزية/الأقرب للمركز</td><td>${fmt(centerMm,6)} mm</td></tr><tr><td>أقصى دوران عقدي</td><td>${fmt(maxRot,8)} rad</td></tr><tr><td>نسبة النحافة a/t</td><td>${fmt(thin,2)}</td></tr><tr><td>طاقة الانفعال ½uᵀKu</td><td>${fmt(energy,9)} J</td></tr><tr><td>العمل الخارجي ½uᵀF</td><td>${fmt(externalWork,9)} J</td></tr><tr><td>فرق الطاقة النسبي</td><td>${fmt(energyErr,8)} %</td></tr><tr><td>أقصى فون ميزس — السطح العلوي</td><td>${fmt(maxTop/1e6,5)} MPa</td></tr><tr><td>أقصى فون ميزس — السطح السفلي</td><td>${fmt(maxBottom/1e6,5)} MPa</td></tr></table><strong>استعادة عزوم الانحناء والإجهاد عند مراكز العناصر</strong><table class="pro-table"><tr><th>العنصر (i,j)</th><th>Mx N·m/m</th><th>My N·m/m</th><th>Mxy N·m/m</th><th>von Mises MPa</th></tr>${stressRows.join('')}</table><p class="${pass?'pro-good':'pro-warn'}">${pass?'اجتاز الحل فحص اتزان القوة وتطابق الطاقة ضمن حدود التسامح العددي.':'لم تجتز جميع فحوص الاتزان والطاقة؛ افحص الشبكة والقيود والحمل.'}</p><p class="pro-warn">حدود V45: صفيحة مسطحة بثلاث درجات حرية (w, θx, θy) لكل عقدة؛ الإجهادات مستعادة تقريبياً من تدرجات الدوران عند مراكز العناصر مع افتراض تغير خطي عبر السماكة. لا تشمل إجهادات الغشاء أو تركيزات الحواف أو تنعيم الإجهادات، ولا تمثل قشرة منحنية. الارتكاز البسيط يقيد w فقط، والحمل المركزي عقدي عند أقرب عقدة. اختبارات الاتزان والطاقة داخلية وليست تحققاً مستقلاً أو إثبات تقارب؛ النتائج تعليمية فقط ولا تعتمد تصميم طائرة.</p></div>`;
  }},
+ shell_mitc4_flat_shell_v70:{title:'عنصر القشرة الرباعي MITC4 بست درجات حرية — V70',desc:'مختبر عنصر قشرة مسطحة رباعي العقد بست درجات حرية لكل عقدة (u,v,w,θx,θy,θz). يجمع صلابة الغشاء ثنائية الأبعاد مع انحناء Mindlin–Reissner وقص عرضي مستوفى بطريقة MITC4 عند نقاط الربط، مع تثبيت دوراني صغير لدرجة حرية الحفر. يحل لوحاً مستطيلاً ذا حواف مثبتة ويعرض الإزاحة واتزان القوة والطاقة. لا تتضمن هذه النسخة استعادة إجهادات العنصر بعد. هذه صياغة قشرة مسطحة مرجعية وليست بعدُ استبدالاً للمحلل العام لصندوق الجناح ذي العناصر المثلثية أو قشرة منحنية عامة.',fields:[['طول اللوح a (m)','v70A',1.2,0.2,3,0.05],['عرض اللوح b (m)','v70B',0.8,0.2,2,0.05],['السماكة t (mm)','v70T',4,0.5,20,0.5],['معامل يونغ E (GPa)','v70E',70,1,250,1],['نسبة بواسون ν','v70Nu',0.33,0.05,0.49,0.01],['معامل تصحيح القص κ','v70K',0.833333,0.1,1,0.01],['ضغط موزع q (kPa)','v70Q',5,-500,500,1],['تقسيمات الطول Nx','v70Nx',4,2,8,1],['تقسيمات العرض Ny','v70Ny',3,2,8,1]],calc(){
+ const a=num('v70A',1.2),b=num('v70B',.8),t=num('v70T',4)/1000,E=num('v70E',70)*1e9,nu=num('v70Nu',.33),kap=num('v70K',5/6),q=num('v70Q',5)*1000,nx=Math.round(num('v70Nx',4)),ny=Math.round(num('v70Ny',3));
+ if(!(a>0&&b>0&&t>0&&E>0&&nu>0&&nu<.5&&kap>0&&kap<=1&&nx>=2&&nx<=8&&ny>=2&&ny<=8&&Number.isFinite(q)))return '<p class="pro-danger">مدخلات غير صالحة؛ تحقق من الأبعاد والخواص والشبكة.</p>';
+ const nn=(nx+1)*(ny+1),nd=6*nn,dx=a/nx,dy=b/ny,G=E/(2*(1+nu)),D=E*t**3/(12*(1-nu*nu)),Ks=kap*G*t,Dm=E*t/(1-nu*nu),gp=[-1/Math.sqrt(3),1/Math.sqrt(3)],K=Array.from({length:nd},()=>new Float64Array(nd)),F=new Float64Array(nd);
+ const nat=[[-1,-1],[1,-1],[1,1],[-1,1]],sh=(x,y)=>nat.map(([r,s])=>(1+r*x)*(1+s*y)/4),der=(x,y)=>nat.map(([r,s])=>[r*(1+s*y)/4,s*(1+r*x)/4]);
+ const Db=[[D,D*nu,0],[D*nu,D,0],[0,0,D*(1-nu)/2]],DmM=[[Dm,Dm*nu,0],[Dm*nu,Dm,0],[0,0,Dm*(1-nu)/2]];
+ for(let ey=0;ey<ny;ey++)for(let ex=0;ex<nx;ex++){
+  const ids=[ey*(nx+1)+ex,ey*(nx+1)+ex+1,(ey+1)*(nx+1)+ex+1,(ey+1)*(nx+1)+ex],ke=Array.from({length:24},()=>new Float64Array(24));
+  for(const xi of gp)for(const eta of gp){const N=sh(xi,eta),d=der(xi,eta),Bmem=Array.from({length:3},()=>new Float64Array(24)),Bb=Array.from({length:3},()=>new Float64Array(24));
+   for(let i=0;i<4;i++){const z=6*i,dxi=d[i][0]*2/dx,deta=d[i][1]*2/dy;Bmem[0][z]=dxi;Bmem[1][z+1]=deta;Bmem[2][z]=deta;Bmem[2][z+1]=dxi;Bb[0][z+4]=dxi;Bb[1][z+3]=-deta;Bb[2][z+4]=deta;Bb[2][z+3]=-dxi;}
+   const J=dx*dy/4;for(let i=0;i<24;i++)for(let j=0;j<24;j++){let vm=0,vb=0;for(let r=0;r<3;r++)for(let c=0;c<3;c++){vm+=Bmem[r][i]*DmM[r][c]*Bmem[c][j];vb+=Bb[r][i]*Db[r][c]*Bb[c][j];}ke[i][j]+=(vm+vb)*J;}
+   // MITC4 assumed-natural transverse shear: interpolate tying-point values at four edge midpoints.
+   const db=der(0,-1),dt=der(0,1),dl=der(-1,0),dr=der(1,0),Nb=sh(0,-1),Nt=sh(0,1),Nl=sh(-1,0),Nr=sh(1,0),Bs=[new Float64Array(24),new Float64Array(24)];
+   for(let i=0;i<4;i++){const z=6*i,gxB=db[i][0]*2/dx,gxT=dt[i][0]*2/dx,gyL=dl[i][1]*2/dy,gyR=dr[i][1]*2/dy;Bs[0][z+2]=((1-eta)*gxB+(1+eta)*gxT)/2;Bs[0][z+4]=-((1-eta)*Nb[i]+(1+eta)*Nt[i])/2;Bs[1][z+2]=((1-xi)*gyL+(1+xi)*gyR)/2;Bs[1][z+3]=((1-xi)*Nl[i]+(1+xi)*Nr[i])/2;}
+   for(let i=0;i<24;i++)for(let j=0;j<24;j++)ke[i][j]+=Ks*(Bs[0][i]*Bs[0][j]+Bs[1][i]*Bs[1][j])*J;
+   for(let i=0;i<4;i++)F[6*ids[i]+2]+=q*N[i]*J;
+  }
+  // Small, explicit drilling-rotation stabilization; it is not a physical torsional stiffness.
+  const kd=1e-4*G*t*dx*dy/4;for(let i=0;i<4;i++)ke[6*i+5][6*i+5]+=kd;
+  const gd=ids.flatMap(id=>Array.from({length:6},(_,d)=>6*id+d));for(let i=0;i<24;i++)for(let j=0;j<24;j++)K[gd[i]][gd[j]]+=ke[i][j];
+ }
+ const fixed=new Set();for(let j=0;j<=ny;j++)for(let i=0;i<=nx;i++)if(i===0||i===nx||j===0||j===ny)for(let d=0;d<6;d++)fixed.add(6*(j*(nx+1)+i)+d);const free=[];for(let i=0;i<nd;i++)if(!fixed.has(i))free.push(i);if(!free.length)return '<p class="pro-danger">لا توجد درجات حرية داخلية؛ زد عدد التقسيمات.</p>';
+ const A=free.map(i=>Float64Array.from(free.map(j=>K[i][j]))),rhs=Float64Array.from(free.map(i=>F[i]));for(let k=0;k<free.length;k++){let p=k;for(let r=k+1;r<free.length;r++)if(Math.abs(A[r][k])>Math.abs(A[p][k]))p=r;if(Math.abs(A[p][k])<1e-18)return '<p class="pro-danger">مصفوفة مفردة؛ راجع الاستقرار العددي والقيود.</p>';if(p!==k){[A[k],A[p]]=[A[p],A[k]];const z=rhs[k];rhs[k]=rhs[p];rhs[p]=z;}const v=A[k][k];for(let j=k;j<free.length;j++)A[k][j]/=v;rhs[k]/=v;for(let r=k+1;r<free.length;r++){const f=A[r][k];if(f){for(let j=k;j<free.length;j++)A[r][j]-=f*A[k][j];rhs[r]-=f*rhs[k];}}}
+ const u=new Float64Array(nd);for(let i=free.length-1;i>=0;i--){let v=rhs[i];for(let j=i+1;j<free.length;j++)v-=A[i][j]*u[free[j]];u[free[i]]=v/A[i][i];}
+ let maxW=0,maxRot=0,work=0,energy=0;for(let n=0;n<nn;n++){maxW=Math.max(maxW,Math.abs(u[6*n+2]));maxRot=Math.max(maxRot,Math.hypot(u[6*n+3],u[6*n+4],u[6*n+5]));}for(let i=0;i<nd;i++){work+=u[i]*F[i];for(let j=0;j<nd;j++)energy+=.5*u[i]*K[i][j]*u[j];}
+ let rz=0;for(let i=0;i<nd;i++)if(fixed.has(i)&&i%6===2){let v=-F[i];for(let j=0;j<nd;j++)v+=K[i][j]*u[j];rz+=v;}const total=q*a*b,balance=Math.abs(rz+total)/Math.max(Math.abs(total),1e-20)*100,eErr=Math.abs(energy-.5*work)/Math.max(Math.abs(energy),1e-20),pass=balance<1e-5&&eErr<1e-5&&Number.isFinite(maxW);
+ return `<div class="pro-result"><strong>حل القشرة الرباعية MITC4 — غشاء + انحناء + قص</strong><table class="pro-table"><tr><td>العناصر / العقد</td><td>${nx*ny} / ${nn}</td></tr><tr><td>درجات الحرية الكلية / الحرة</td><td>${nd} / ${free.length}</td></tr><tr><td>درجات الحرية لكل عقدة</td><td>6: u,v,w,θx,θy,θz</td></tr><tr><td>أقصى إزاحة عمودية</td><td>${fmt(maxW*1000,7)} mm</td></tr><tr><td>أقصى مقدار دوران</td><td>${fmt(maxRot,9)} rad</td></tr><tr><td>الحمل الكلي / رد الفعل الرأسي</td><td>${fmt(total,5)} / ${fmt(rz,5)} N</td></tr><tr><td>خطأ اتزان القوة</td><td>${fmt(balance,9)} %</td></tr><tr><td>طاقة الانفعال / نصف العمل الخارجي</td><td>${fmt(energy,9)} / ${fmt(work/2,9)} J</td></tr><tr><td>فرق الطاقة النسبي</td><td>${fmt(eErr*100,9)} %</td></tr><tr><td>مؤشر النحافة a/t</td><td>${fmt(a/t,2)}</td></tr></table><p class="${pass?'pro-good':'pro-warn'}">${pass?'اجتاز الحل فحص اتزان القوة وتطابق الطاقة الداخلي.':'فشل واحد أو أكثر من فحوص الاتزان والطاقة؛ لا تعتمد النتيجة.'}</p><p class="pro-warn">صياغة V70: عنصر قشرة رباعي مسطح بست درجات حرية، غشاء bilinear، انحناء Mindlin–Reissner، قص عرضي MITC4 عند نقاط الربط. التثبيت على الحواف الأربع كامل. دوران الحفر θz مدعّم اصطناعياً بمعامل صغير. هذا المحلل مرجع لوح مسطح وليس بعدُ قشرة منحنية أو صندوق جناح؛ لا يشمل تقوس السطح أو وصلات الأضلاع أو تماساً أو لاخطية أو انبعاجاً. اختبارات الاتزان والطاقة داخلية وليست تحققاً مستقلاً أو اعتماداً إنشائياً.</p></div>`;
+ }},
  shell_mitc4_fea_v44:{title:'محلل MITC4 بشروط ارتكاز وأحمال متعددة — V44',desc:'محلل صفيحة Mindlin–Reissner بعناصر MITC4 رباعية العقد، يتيح تثبيت الحواف الأربع أو الارتكاز البسيط (w=0 مع دوران حر)، ويتيح ضغطاً موزعاً أو قوة نقطية عند أقرب عقدة للمركز. يعرض الإزاحات والدورانات وردود الأفعال الرأسية واتزان الحمل. صفيحة مسطحة تعليمية وليست قشرة طائرة عامة.',fields:[['الطول a (mm)','m44A',600,100,2000,20],['العرض b (mm)','m44B',400,100,1600,20],['السماكة t (mm)','m44T',8,1,40,0.5],['معامل يونغ E (GPa)','m44E',70,1,250,1],['نسبة بواسون ν','m44Nu',0.33,0.05,0.49,0.01],['معامل تصحيح القص κ','m44K',0.833333,0.1,1,0.01],['الضغط المنتظم q (kPa)','m44Q',10,-500,500,1],['تقسيمات الطول Nx','m44Nx',4,2,8,1],['تقسيمات العرض Ny','m44Ny',3,2,8,1],['نوع الحافة: 0 تثبيت كامل، 1 ارتكاز بسيط','m44BC',0,0,1,1],['نوع الحمل: 0 ضغط موزع، 1 قوة مركزية','m44LM',0,0,1,1],['القوة المركزية P (kN)','m44P',1,0,1000,0.1]],calc(){
  const a=num('m44A',600)/1000,b=num('m44B',400)/1000,t=num('m44T',8)/1000,E=num('m44E',70)*1e9,nu=num('m44Nu',.33),kap=num('m44K',5/6),q=num('m44Q',10)*1000,nx=Math.round(num('m44Nx',4)),ny=Math.round(num('m44Ny',3)),bc=Math.round(num('m44BC',0)),loadMode=Math.round(num('m44LM',0)),P=num('m44P',1)*1000;
  if(!(a>0&&b>0&&t>0&&E>0&&nu>0&&nu<.5&&kap>0&&kap<=1&&nx>=2&&nx<=8&&ny>=2&&ny<=8&&Number.isFinite(q)&&bc>=0&&bc<=1&&loadMode>=0&&loadMode<=1&&Number.isFinite(P)))return '<p class="pro-danger">مدخلات غير صالحة؛ تحقق من الأبعاد والخواص والشبكة (2–8).</p>';
@@ -4138,9 +4540,9 @@ function runEducationalCFD(){
    for(let k=0;k<Q;k++){const fe=equilibrium(k,rho,ux,uy),post=f[k][n]-(f[k][n]-fe)/tau,nx=x+cx[k],ny=y+cy[k],nn=id(nx,ny);if(solid[nn])g[opp[k]][n]=post;else g[k][nn]=post;}
   }
   // Inlet: prescribed uniform equilibrium; outlet: zero-gradient copy.
-  for(let y=1;y<H-1;y++){let ni=id(1,y),no=id(W-2,y),oi=id(W-1,y);for(let k=0;k<Q;k++){f[k][ni]=equilibrium(k,1,U,0);f[k][oi]=g[k][no];}}
+  for(let y=1;y<H-1;y++){let ni=id(1,y),no=id(W-2,y),oi=id(W-1,y);for(let k=0;k<Q;k++){g[k][ni]=equilibrium(k,1,U,0);g[k][oi]=g[k][no];}}
   // No-slip top/bottom walls using bounce-back; copy interior state at edges.
-  for(let x=0;x<W;x++){let top=id(x,0),bot=id(x,H-1),t1=id(x,1),b1=id(x,H-2);for(let k=0;k<Q;k++){g[k][top]=g[opp[k]][t1];g[k][bot]=g[opp[k][b1]];}}
+  for(let x=0;x<W;x++){let top=id(x,0),bot=id(x,H-1),t1=id(x,1),b1=id(x,H-2);for(let k=0;k<Q;k++){g[k][top]=g[opp[k]][t1];g[k][bot]=g[opp[k]][b1];}}
   for(let k=0;k<Q;k++){const tmp=f[k];f[k]=g[k];g[k]=tmp;}
  }
  const ctx=canvas.getContext('2d');if(!ctx){status.textContent='تعذر إنشاء لوحة الرسم.';return;}const cw=canvas.width/W,ch=canvas.height/H;ctx.clearRect(0,0,canvas.width,canvas.height);let sumRho=0,count=0;maxU=0;
@@ -4199,12 +4601,213 @@ const ctM=Math.max(1e-9,...sw.map(x=>x.ct)),cpM=Math.max(1e-9,...sw.map(x=>x.cp)
 const svg=`<svg viewBox="0 0 ${W2} ${H2}" role="img" aria-label="منحنيات المروحة" style="width:100%;background:#08111d;border-radius:10px"><path d="${pth('e',1)}" fill="none" stroke="#00ff88" stroke-width="2"/><path d="${pth('ct',ctM)}" fill="none" stroke="#35d0ff" stroke-width="2"/><path d="${pth('cp',cpM)}" fill="none" stroke="#ff9f1c" stroke-width="2"/><line x1="${l}" y1="${b2}" x2="${r2}" y2="${b2}" stroke="#456"/><line x1="${xx(Math.min(J,Jmax))}" y1="${t2}" x2="${xx(Math.min(J,Jmax))}" y2="${b2}" stroke="#ff5555" stroke-dasharray="4"/><text x="${l}" y="12" fill="#00ff88" font-size="10">η</text><text x="${l+24}" y="12" fill="#35d0ff" font-size="10">CT (مُطبَّع)</text><text x="${l+100}" y="12" fill="#ff9f1c" font-size="10">CP (مُطبَّع)</text><text x="${r2-30}" y="${b2+14}" fill="#9fb3cc" font-size="10">J</text><text x="${l}" y="${b2+14}" fill="#9fb3cc" font-size="10">0</text><text x="${r2-70}" y="${b2+14}" fill="#9fb3cc" font-size="10">${fmt(Jmax,2)}</text></svg>`;
 const warns=[];if(Mt>.7)warns.push('سرعة طرف الشفرة ماخ '+fmt(Mt,2)+': فوق نطاق صلاحية النموذج (تأثيرات الانضغاط).');if(base.fail)warns.push('لم يتقارب الحل عند بعض المقاطع عند V الحالية؛ الأرقام تقريبية جداً.');if(J>pitch/D)warns.push('J قريب من نسبة الخطوة إلى القطر أو أعلى منها: الدفع يقترب من الصفر أو يصبح سالباً.');
 return `<div class="pro-result"><strong>نقطة التشغيل الحالية</strong><table class="pro-table"><tr><td>الدفع T</td><td>${fmt(base.T,2)} N (${fmt(base.T/9.80665*1000,0)} gf)</td></tr><tr><td>العزم Q</td><td>${fmt(base.Q,4)} N·m</td></tr><tr><td>قدرة العمود</td><td>${fmt(P,1)} W</td></tr><tr><td>كفاءة المروحة η</td><td>${fmt(eta*100,1)} %</td></tr><tr><td>معامل التقدم J</td><td>${fmt(J,3)}</td></tr><tr><td>CT / CP</td><td>${fmt(CT,4)} / ${fmt(CP,4)}</td></tr><tr><td>ماخ طرف الشفرة</td><td>${fmt(Mt,3)}</td></tr></table><strong>الدفع الساكن (V≈0)</strong><table class="pro-table"><tr><td>الدفع الساكن</td><td>${fmt(st.T,2)} N</td></tr><tr><td>القدرة الساكنة</td><td>${fmt(Pst,1)} W</td></tr><tr><td>معامل الجدارة FM</td><td>${fmt(FM,2)}</td></tr></table>${svg}${warns.map(w=>'<p class="pro-warn">'+w+'</p>').join('')}<p class="pro-warn">حدود النموذج: خطوة هندسية ثابتة ووتر ثابت النسبة، ومنحنى رفع/سحب مبسط بلا تأثير رينولدز أو الانضغاط أو التدفق ثلاثي الأبعاد. للتقدير التعليمي فقط، وليس لاختيار مروحة أو منظومة دفع للتشغيل الفعلي دون اختبار دفع.</p></div>`}};
-function render(tab){state.tab=tab;const t=tabs[tab];document.querySelectorAll('[data-pro-tab]').forEach(b=>b.classList.toggle('active',b.dataset.proTab===tab));let fields=t.fields.map(f=>`<label>${f[0]}<input id="${f[1]}" type="number" value="${f[2]}" min="${f[3]}" max="${f[4]}" step="${f[5]}"></label>`).join('');$('flight-pro-body').innerHTML=`<h3>${t.title}</h3><p>${t.desc}</p>${fields?`<div class="pro-grid">${fields}</div><button class="pro-action" id="pro-calc">احسب النتائج الآن</button><div id="pro-output">${t.calc()}</div>`:t.calc()}`;const c=$('pro-calc');if(c)c.addEventListener('click',()=>{$('pro-output').innerHTML=t.calc()});const bmd=$('bm-design');if(bmd)bmd.addEventListener('click',bemtFromDesign);const cfd=$('cfd-run');if(cfd)cfd.addEventListener('click',runEducationalCFD);const sample=$('pro-db-sample');if(sample)sample.addEventListener('click',()=>{const db=window.FLIGHT_REFERENCE_DB;const rows=(db?.records||[]).filter((x,i)=>i%Math.max(1,Math.floor((db?.records?.length||1)/12))===0).slice(0,12);$('pro-db-output').innerHTML='<table class="pro-table"><tr><th>h m</th><th>V m/s</th><th>c m</th><th>ρ</th><th>Re</th><th>Mach</th></tr>'+rows.map(x=>`<tr><td>${x[1]}</td><td>${x[2]}</td><td>${x[3]}</td><td>${x[5]}</td><td>${x[7]}</td><td>${x[8]}</td></tr>`).join('')+'</table>'})}
+function render(tab){state.tab=tab;const t=tabs[tab];document.querySelectorAll('[data-pro-tab]').forEach(b=>b.classList.toggle('active',b.dataset.proTab===tab));let fields=t.fields.map(f=>`<label>${f[0]}<input id="${f[1]}" type="number" value="${f[2]}" min="${f[3]}" max="${f[4]}" step="${f[5]}"></label>`).join('');$('flight-pro-body').innerHTML=`<h3>${t.title}</h3><p>${t.desc}</p>${fields?`<div class="pro-grid">${fields}</div><button class="pro-action" id="pro-calc">احسب النتائج الآن</button><div id="pro-output">${t.calc()}</div>`:t.calc()}`;const c=$('pro-calc');if(c)c.addEventListener('click',()=>{$('pro-output').innerHTML=t.calc();bindWingboxViewer();bindWingboxLaminateV79()});bindWingboxViewer();bindWingboxLaminateV79();const bmd=$('bm-design');if(bmd)bmd.addEventListener('click',bemtFromDesign);const cfd=$('cfd-run');if(cfd)cfd.addEventListener('click',runEducationalCFD);const sample=$('pro-db-sample');if(sample)sample.addEventListener('click',()=>{const db=window.FLIGHT_REFERENCE_DB;const rows=(db?.records||[]).filter((x,i)=>i%Math.max(1,Math.floor((db?.records?.length||1)/12))===0).slice(0,12);$('pro-db-output').innerHTML='<table class="pro-table"><tr><th>h m</th><th>V m/s</th><th>c m</th><th>ρ</th><th>Re</th><th>Mach</th></tr>'+rows.map(x=>`<tr><td>${x[1]}</td><td>${x[2]}</td><td>${x[3]}</td><td>${x[5]}</td><td>${x[7]}</td><td>${x[8]}</td></tr>`).join('')+'</table>'})}
 const closeFlightPro=()=>{document.body.classList.remove('flight-pro-open');$('flight-pro-launch').setAttribute('aria-expanded','false')};
 $('flight-pro-launch').addEventListener('click',()=>{document.body.classList.add('flight-pro-open');$('flight-pro-launch').setAttribute('aria-expanded','true')});
 $('flight-pro-close').addEventListener('click',closeFlightPro);
 document.addEventListener('keydown',e=>{if(e.key==='Escape'&&document.body.classList.contains('flight-pro-open'))closeFlightPro()});
 document.querySelectorAll('[data-pro-tab]').forEach(b=>b.addEventListener('click',()=>render(b.dataset.proTab)));render('aero');
+})();
+</script>
+<script>
+(function(){
+  const root=document.getElementById('aircraft-gallery'),launch=document.getElementById('aircraft-gallery-launch');
+  const stage=document.getElementById('ag-stage');
+  if(!root||!launch||!stage)return;
+  const info={
+    helicopter:{title:'مروحية متعددة الاستخدام',description:'نموذج مروحية بتصميم دوار رئيسي ودوار ذيل، قمرة أمامية، ذراع ذيل ومعدات هبوط.',specs:['إقلاع عمودي','دوار رئيسي','دوار ذيل','مناورة منخفضة السرعة']},
+    f35:{title:'مقاتلة شبحية — F-35 (نموذج تعليمي)',description:'تصميم تخطيطي مستوحى من فئة المقاتلات الشبحية: بدن مدمج، جناح شبه منحرف، مداخل جانبية وذيلان مائلان. ليس نموذجاً مطابقاً هندسياً أو عسكرياً.',specs:['جناح شبه منحرف','ذيلان مائلان','بدن منخفض البصمة','تمثيل بصري فقط']},
+    airliner:{title:'طائرة ركاب تجارية ثنائية المحرك',description:'طائرة نقل ركاب بجسم أسطواني طويل، جناح منخفض، ذيل تقليدي ومحركين توربينيين مروحيين أسفل الجناحين.',specs:['جسم عريض','جناح منخفض','محركان توربينيان','ذيل تقليدي']},
+    jet:{title:'طائرة نفاثة تدريبية',description:'نموذج نفاث انسيابي بجناح مائل ومداخل هواء ومحرك خلفي، مناسب لعرض مبادئ تصميم الطائرات النفاثة.',specs:['جناح مائل','مقدمة مدببة','محرك خلفي','سرعة عالية']},
+    custom:{title:'مصمم هندسي ثلاثي الأبعاد — V62',description:'تصميم بارامتري مع وضع التفكيك، عوارض الجناح وأضلاعه، وعرض تقدير إجهاد أولي لجذر الجناح.',specs:['تفكيك المكونات','عوارض وأضلاع داخلية','تحليل إجهاد أولي','هندسة قابلة للتعديل']}
+  };
+  let renderer=null,scene=null,camera=null,aircraft=null,raf=0,drag=false,lastX=0,lastY=0,rotX=-.12,rotY=.55,zoom=1,active='helicopter';
+  const setInfo=id=>{const d=info[id];document.getElementById('ag-title').textContent=d.title;document.getElementById('ag-description').textContent=d.description;document.getElementById('ag-specs').innerHTML=d.specs.map(x=>'<span>'+x+'</span>').join('');};
+  function mat(color,metalness){return new THREE.MeshStandardMaterial({color,metalness:metalness||.25,roughness:.48});}
+  function mesh(g,m,x,y,z,group){const o=new THREE.Mesh(g,m);o.position.set(x||0,y||0,z||0);group.add(o);return o;}
+  function ellipsoid(group,m,x,y,z,sx,sy,sz){const o=mesh(new THREE.SphereGeometry(1,24,16),m,x,y,z,group);o.scale.set(sx,sy,sz);return o;}
+  function wing(group,m,points,y,thick){
+    const sh=new THREE.Shape();sh.moveTo(points[0][0],points[0][1]);for(let i=1;i<points.length;i++)sh.lineTo(points[i][0],points[i][1]);sh.closePath();
+    const g=new THREE.ExtrudeGeometry(sh,{depth:thick||.08,bevelEnabled:true,bevelSegments:1,steps:1,bevelSize:.025,bevelThickness:.02});
+    g.rotateX(-Math.PI/2);const o=mesh(g,m,0,y,0,group);return o;
+  }
+  function cylinderBetween(group,m,a,b,r1,r2){
+    const d=new THREE.Vector3(b[0]-a[0],b[1]-a[1],b[2]-a[2]),len=d.length();
+    const o=mesh(new THREE.CylinderGeometry(r2||r1,r1,len,12),m,(a[0]+b[0])/2,(a[1]+b[1])/2,(a[2]+b[2])/2,group);
+    o.quaternion.setFromUnitVectors(new THREE.Vector3(0,1,0),d.normalize());return o;
+  }
+  function customParams(){return {span:+document.getElementById('ag-span').value,length:+document.getElementById('ag-length').value,root:+document.getElementById('ag-root').value,tip:+document.getElementById('ag-tip').value,sweep:+document.getElementById('ag-sweep').value,engines:+document.getElementById('ag-engines').value,tail:+document.getElementById('ag-tail').value,fin:+document.getElementById('ag-fin').value,mass:+document.getElementById('ag-mass').value};}
+  function buildInternalWing(g,p){
+    const structure=new THREE.Group();structure.name='internal-wing-structure';
+    const material=document.getElementById('ag-material')?.value||'aluminum';
+    const factor=+(document.getElementById('ag-load')?.value||2.5);
+    const mass=Math.max(20,Math.min(250000,p.mass||1800));
+    const moment=factor*mass*9.80665*p.span/16;
+    const sectionModulus=.12*Math.pow(.28,2)/6;
+    const stress=moment/sectionModulus/1e6;
+    const yieldMPa=material==='carbon'?450:material==='steel'?350:276;
+    const ratio=stress/yieldMPa;
+    const beamColor=ratio<.5?0x45c98a:ratio<.85?0xe8b64b:0xff625d;
+    const beamMat=mat(beamColor,.55),ribMat=mat(0x42a6d5,.35);
+    const half=p.span/2,root=p.root,tip=p.tip,sweep=Math.tan(p.sweep*Math.PI/180)*half;
+    // Two continuous spanwise spars; visualized as box-like beams with chordwise ribs.
+    for(const chordFrac of [.25,.67]){
+      const a=[0,.045,-p.length*.015+root*(chordFrac-.5)];
+      const b=[half,.045,-p.length*.015+sweep+tip*(chordFrac-.5)];
+      cylinderBetween(structure,beamMat,a,b,.055,.035);
+      const c=[-half,.045,-p.length*.015+sweep+tip*(chordFrac-.5)];
+      cylinderBetween(structure,beamMat,a,c,.055,.035);
+    }
+    for(const side of [-1,1])for(let i=0;i<9;i++){
+      const t=.08+i*.105,x=side*half*t,chord=root+(tip-root)*t,zle=-p.length*.015+sweep*t-chord*.28,zte=zle+chord;
+      cylinderBetween(structure,ribMat,[x,.035,zle],[x,.035,zte],.018,.018);
+    }
+    // Rear carry-through beam across the center section.
+    cylinderBetween(structure,beamMat,[-root*.5,.035,-p.length*.015+root*.25],[root*.5,.035,-p.length*.015+root*.25],.045,.045);
+    g.add(structure);
+    const reserve=yieldMPa/stress;
+    const status=ratio<.5?'هامش أولي مريح':ratio<.85?'يلزم تدقيق تفصيلي':'تجاوز تقديري لقيمة الخضوع';
+    const report=document.getElementById('ag-structure-report');
+    if(report)report.innerHTML='<strong>نتيجة فحص مبسط لجذر الجناح</strong><br>كتلة مرجعية مفترضة: '+mass.toFixed(0)+' kg · معامل الحمل: '+factor.toFixed(1)+' g<br>عزم الجذر التقديري: '+(moment/1000).toFixed(1)+' kN·m<br>إجهاد انحناء اسمي: '+stress.toFixed(1)+' MPa · قيمة خضوع مرجعية: '+yieldMPa+' MPa<br>نسبة الاستغلال: '+(ratio*100).toFixed(1)+'% · نسبة احتياط حسابية: '+(Number.isFinite(reserve)?reserve.toFixed(2):'—')+'<br><strong>'+status+'</strong><br><span style="color:#9fb6ca">الحساب يفترض عارضة صندوقية مكافئة بقطاع 120×280 mm وتوزيع حمل مبسط؛ لا يشمل القص أو الانبعاج أو الوصلات أو تركيز الإجهاد أو التعب أو المرونة الهوائية.</span>';
+    return structure;
+  }
+  function applyAssemblyView(){
+    if(!aircraft)return;
+    const exploded=!!document.getElementById('ag-exploded')?.checked;
+    const show=!!document.getElementById('ag-show-structure')?.checked;
+    aircraft.children.forEach(o=>{
+      if(o.name==='internal-wing-structure')o.visible=show;
+      if(o.name==='main-wing')o.position.y=exploded?.72:-.015;
+      if(o.name==='tailplane')o.position.y=exploded?.48:.02;
+      if(o.name==='internal-wing-structure')o.position.y=exploded?-.28:0;
+      if(o.name==='fuselage-shell')o.position.x=exploded?-.16:0;
+      if(o.name==='engine-assembly')o.position.y=exploded?-.48:-.23;
+    });
+  }
+  function buildCustomAircraft(p){
+    const g=new THREE.Group(),skin=mat(0xd8e3ed,.48),edge=mat(0x607b91,.62),glass=mat(0x123b58,.72),dark=mat(0x202d39,.45),rubber=mat(0x101820,.08),accent=mat(0x27a6cf,.45);
+    const L=p.length,half=p.span/2,root=p.root,tip=p.tip,sweep=Math.tan(p.sweep*Math.PI/180)*half,tailX=p.tail/2;
+    // Fuselage loft approximation: overlapping smooth stations create a tapered, inspectable shell.
+    const stations=[[-L*.50,.035,.035],[-L*.43,.16,.17],[-L*.32,.31,.29],[-L*.12,.39,.36],[L*.12,.37,.34],[L*.30,.29,.27],[L*.43,.18,.18],[L*.50,.055,.07]];
+    stations.forEach((q,i)=>{const shell=ellipsoid(g,skin,0,0,q[0],q[1],q[2],Math.max(.12,L*.105));shell.name='fuselage-shell';});
+    // Nose cone, cockpit glazing and dorsal spine.
+    ellipsoid(g,skin,0,0,-L*.445,.17,.16,L*.105);
+    ellipsoid(g,glass,0,.265,-L*.255,.255,.105,L*.105);
+    ellipsoid(g,edge,0,.355,L*.02,.105,.07,L*.22);
+    // Main trapezoidal wing planform and trailing-edge control surfaces.
+    const xTip=half,zRoot=L*.015,zTip=zRoot+sweep;
+    const mainWing=wing(g,skin,[[-root/2,zRoot-root*.28],[-xTip,zTip-tip*.24],[-xTip,zTip+tip*.76],[-root/2,zRoot+root*.72],[root/2,zRoot+root*.72],[xTip,zTip+tip*.76],[xTip,zTip-tip*.24],[root/2,zRoot-root*.28]],-.015,.14);mainWing.name='main-wing';
+    for(const sign of [-1,1]){
+      const a=sign;
+      wing(g,accent,[[a*root*.34,zRoot+root*.43],[a*(half*.88),zTip+tip*.47],[a*(half*.88),zTip+tip*.72],[a*root*.34,zRoot+root*.66]],-.005,.045);
+      wing(g,edge,[[a*root*.08,zRoot-root*.19],[a*root*.30,zRoot-root*.19],[a*root*.30,zRoot+root*.34],[a*root*.08,zRoot+root*.34]],-.002,.035);
+    }
+    // Horizontal tailplane and vertical fin.
+    const tz=L*.405, tc=root*.42;
+    const tailplane=wing(g,skin,[[-tc/2,tz-tc*.25],[-tailX,tz+.18],[-tailX,tz+.58],[ -tc/2,tz+tc*.55],[tc/2,tz+tc*.55],[tailX,tz+.58],[tailX,tz+.18],[tc/2,tz-tc*.25]],.02,.09);tailplane.name='tailplane';
+    const finShape=new THREE.Shape();finShape.moveTo(0,0);finShape.lineTo(p.fin*.58,0);finShape.lineTo(p.fin*.36,-L*.14);finShape.lineTo(p.fin*.12,-L*.18);finShape.closePath();
+    const fg=new THREE.ExtrudeGeometry(finShape,{depth:.10,bevelEnabled:true,bevelSize:.025,bevelThickness:.02,bevelSegments:1});fg.rotateX(-Math.PI/2);mesh(fg,skin,0,.16,L*.34,g);
+    // Engine nacelles and visible inlet rings, distributed symmetrically under wing.
+    const positions=p.engines===1?[0]:p.engines===2?[-.34,.34]:p.engines===3?[-.43,0,.43]:[-.52,-.18,.18,.52];
+    positions.forEach((f,i)=>{const x=f*half,y=-.23,z=L*.035;const pod=ellipsoid(g,edge,x,y,z,.22,.22,L*.095);pod.name='engine-assembly';ellipsoid(g,dark,x,y-.012,z-L*.083,.16,.16,.025);ellipsoid(g,accent,x,y,z+L*.09,.13,.13,.035);});
+    // Passenger/cabin windows on both sides, small repeated glazing.
+    for(const side of [-1,1])for(let i=0;i<Math.max(5,Math.floor(L*1.25));i++){const z=-L*.12+i*(L*.255/Math.max(4,Math.floor(L*1.25)-1));ellipsoid(g,glass,side*.365,.105,z,.025,.035,.055);}
+    // Landing gear: nose strut, twin main struts and paired wheels.
+    cylinderBetween(g,edge,[0,-.28,-L*.32],[0,-.67,-L*.32],.035,.025);
+    ellipsoid(g,rubber,0,-.70,-L*.32,.12,.12,.07);
+    for(const side of [-1,1]){const x=side*root*.32;cylinderBetween(g,edge,[x,-.20,L*.12],[x*1.05,-.62,L*.12],.04,.028);ellipsoid(g,rubber,x*1.05,-.68,L*.12,.13,.14,.075);}
+    // Wingtip navigation lights and subtle tip fences.
+    for(const side of [-1,1]){ellipsoid(g,side<0?mat(0xff554f):mat(0x42e58a),side*half,-.005,zTip+tip*.25,.07,.045,.08);}
+    buildInternalWing(g,p);
+    return g;
+  }
+  function buildModel(id){
+    if(id==='custom')return buildCustomAircraft(customParams());
+    const g=new THREE.Group(),body=mat(id==='f35'?0x66717e:id==='airliner'?0xe7edf3:0x9aaec1,.42),dark=mat(0x263747,.35),glass=mat(0x173d59,.65),accent=mat(id==='f35'?0x414b57:0x2b83a7,.4),rotor=mat(0x273747,.5),rubber=mat(0x151a20);
+    if(id==='helicopter'){
+      ellipsoid(g,body,0,0,0,.48,.48,1.05);ellipsoid(g,glass,0,.22,-.62,.39,.27,.38);
+      cylinderBetween(g,body,[0,.02,.68],[0,.08,2.55],.12,.045);
+      ellipsoid(g,accent,0,.08,2.58,.13,.13,.18);
+      cylinderBetween(g,rotor,[0,.12,2.52],[0,.12,2.92],.055,.045);
+      const main=mesh(new THREE.BoxGeometry(5.1,.045,.18),rotor,0,.16,0,g);main.position.z=-.05;
+      const cross=mesh(new THREE.BoxGeometry(.18,.045,5.1),rotor,0,.16,-.05,g);
+      cylinderBetween(g,dark,[0,.08,2.53],[0,.55,2.53],.035,.025);
+      mesh(new THREE.BoxGeometry(1.05,.05,.14),rotor,0,.57,2.53,g);
+      cylinderBetween(g,dark,[-.22,-.52,-.2],[-.22,-.52,.65],.045,.045);
+      cylinderBetween(g,dark,[.22,-.52,-.2],[.22,-.52,.65],.045,.045);
+      ellipsoid(g,rubber,-.22,-.58,.65,.1,.1,.1);ellipsoid(g,rubber,.22,-.58,.65,.1,.1,.1);
+    }else if(id==='airliner'){
+      ellipsoid(g,body,0,0,0,.42,.43,3.05);ellipsoid(g,body,0,.02,-3.02,.38,.37,.35);
+      ellipsoid(g,glass,0,.16,-2.78,.29,.2,.5);
+      wing(g,body,[[-.42,.25],[-5.4,-.1],[-5.15,.65],[ -.5,.9],[.5,.9],[5.15,.65],[5.4,-.1],[.42,.25]],-.02,.12);
+      wing(g,body,[[-.2,2.2],[-1.75,2.55],[-1.5,2.95],[.2,2.95],[1.5,2.95],[1.75,2.55],[.2,2.2]],.05,.09);
+      for(const x of [-2.9,2.9]){ellipsoid(g,dark,x,-.28,.1,.48,.38,.72);ellipsoid(g,body,x,-.28,.1,.42,.32,.62);}
+      cylinderBetween(g,dark,[-.25,-.42,1.8],[-.25,-.9,1.8],.045,.035);cylinderBetween(g,dark,[.25,-.42,1.8],[.25,-.9,1.8],.045,.035);
+      for(const x of [-.25,.25])ellipsoid(g,rubber,x,-.94,1.8,.13,.13,.13);
+    }else{
+      // Fighter / jet: long fuselage, swept planform, twin canted tails and side intakes.
+      ellipsoid(g,body,0,0,0,id==='f35'?.39:.34,.34,2.75);
+      ellipsoid(g,accent,0,.015,-2.55,.32,.29,.72);
+      ellipsoid(g,glass,0,.28,-1.25,.25,.16,.58);
+      const pts=id==='f35'?[[-.35,.45],[-3.7,-.55],[-3.15,.5],[-1.05,1.55],[1.05,1.55],[3.15,.5],[3.7,-.55],[.35,.45]]:[[-.3,.3],[-3.25,-.75],[-2.75,.35],[-.8,1.25],[.8,1.25],[2.75,.35],[3.25,-.75],[.3,.3]];
+      wing(g,body,pts,-.04,.1);
+      for(const x of [-.55,.55]){
+        const tail=mesh(new THREE.BoxGeometry(.12,.85,.62),accent,x,.38,1.78,g);tail.rotation.z=(x<0?-1:1)*.28;
+        ellipsoid(g,dark,x*1.6,-.12,-.05,.18,.18,.52);
+      }
+      cylinderBetween(g,dark,[0,-.08,2.35],[0,-.08,2.95],.2,.14);
+      for(const x of [-.34,.34])ellipsoid(g,dark,x,-.12,.6,.17,.2,.72);
+      if(id==='jet'){wing(g,accent,[[-.25,.4],[-2.7,-.45],[-2.4,.25],[-.4,1.1],[.4,1.1],[2.4,.25],[2.7,-.45],[.25,.4]],-.09,.08);}
+    }
+    return g;
+  }
+  function init(){
+    if(!window.THREE){stage.innerHTML='<div class="ag-loading">تعذّر تحميل مكتبة العرض ثلاثي الأبعاد. تحقق من اتصال الإنترنت ثم أعد فتح المعرض.</div>';return false;}
+    if(renderer)return true;
+    try{
+      scene=new THREE.Scene();scene.background=new THREE.Color(0x091827);
+      camera=new THREE.PerspectiveCamera(42,1,.1,100);camera.position.set(7,5,8);
+      renderer=new THREE.WebGLRenderer({antialias:true,alpha:false});renderer.setPixelRatio(Math.min(window.devicePixelRatio||1,2));
+      renderer.outputColorSpace=THREE.SRGBColorSpace;stage.innerHTML='';stage.appendChild(renderer.domElement);
+      scene.add(new THREE.HemisphereLight(0xddeeff,0x243246,2));
+      const key=new THREE.DirectionalLight(0xffffff,2.3);key.position.set(5,8,6);scene.add(key);
+      const fill=new THREE.DirectionalLight(0x65b8ef,1.1);fill.position.set(-6,2,-5);scene.add(fill);
+      const grid=new THREE.GridHelper(14,28,0x36536d,0x1b3043);grid.position.y=-1.15;scene.add(grid);
+      const floor=new THREE.Mesh(new THREE.CircleGeometry(5,64),new THREE.MeshStandardMaterial({color:0x0d2031,roughness:.9}));floor.rotation.x=-Math.PI/2;floor.position.y=-1.16;scene.add(floor);
+      const resize=()=>{if(!renderer)return;const w=Math.max(1,stage.clientWidth),h=Math.max(1,stage.clientHeight);renderer.setSize(w,h,false);camera.aspect=w/h;camera.updateProjectionMatrix();};
+      new ResizeObserver(resize).observe(stage);resize();
+      const animate=()=>{raf=requestAnimationFrame(animate);if(aircraft){aircraft.rotation.y=rotY;aircraft.rotation.x=rotX;}renderer.render(scene,camera);};animate();
+      return true;
+    }catch(e){stage.innerHTML='<div class="ag-loading">لم يتمكن الجهاز من إنشاء مشهد WebGL لهذا النموذج.</div>';return false;}
+  }
+  function choose(id){
+    active=id;setInfo(id);
+    document.querySelectorAll('[data-ag-model]').forEach(b=>b.classList.toggle('active',b.dataset.agModel===id));
+    if(!init())return;
+    if(aircraft)scene.remove(aircraft);aircraft=buildModel(id);scene.add(aircraft);if(id==='custom')applyAssemblyView();rotX=-.12;rotY=.55;zoom=1;
+    const dist=active==='custom'?Math.max(11,customParams().span*.82,customParams().length*.9):8;
+    camera.position.set(dist/zoom,dist*.62/zoom,dist/zoom);camera.lookAt(0,0,0);
+    const controls=document.getElementById('ag-custom-controls');if(controls)controls.classList.toggle('active',active==='custom');const structural=document.getElementById('ag-structure-controls');if(structural)structural.classList.toggle('active',active==='custom');
+  }
+  function refreshCustom(){
+    const p=customParams();
+    [['span','m'],['length','m'],['root','m'],['tip','m'],['tail','m'],['fin','m']].forEach(([k,u])=>document.getElementById('ag-'+k+'-v').textContent=p[k].toFixed(1)+' '+u);
+    document.getElementById('ag-sweep-v').textContent=p.sweep.toFixed(0)+'°';document.getElementById('ag-engines-v').textContent=String(p.engines);document.getElementById('ag-mass-v').textContent=p.mass.toFixed(0)+' kg';
+    const area=p.span*(p.root+p.tip)/2,ar=p.span*p.span/area,taper=p.tip/p.root,mac=2/3*p.root*(1+taper+taper*taper)/(1+taper);
+    document.getElementById('ag-custom-metrics').innerHTML='<table class="ag-dim-table"><tr><td>مساحة الجناح المقدرة</td><td>'+area.toFixed(2)+' m²</td><td>نسبة الاستطالة</td><td>'+ar.toFixed(2)+'</td></tr><tr><td>نسبة التضاؤل</td><td>'+taper.toFixed(3)+'</td><td>MAC</td><td>'+mac.toFixed(2)+' m</td></tr><tr><td>السهم عند الطرف (تقريبي)</td><td>'+p.sweep.toFixed(0)+'°</td><td>المحركات</td><td>'+p.engines+'</td></tr></table>';
+    if(active==='custom'&&renderer){if(aircraft)scene.remove(aircraft);aircraft=buildModel('custom');scene.add(aircraft);applyAssemblyView();const dist=Math.max(11,p.span*.82,p.length*.9);camera.position.set(dist/zoom,dist*.62/zoom,dist/zoom);camera.lookAt(0,0,0);}
+  }
+  ['span','length','root','tip','sweep','engines','tail','fin','mass'].forEach(k=>document.getElementById('ag-'+k).addEventListener('input',refreshCustom));
+  ['ag-exploded','ag-show-structure','ag-material','ag-load','ag-mass'].forEach(id=>{const el=document.getElementById(id);if(el)el.addEventListener('input',()=>{if(id==='ag-load')document.getElementById('ag-load-v').textContent=Number(el.value).toFixed(1)+' g';refreshCustom();});});
+
+  launch.addEventListener('click',()=>{const open=root.hidden;root.hidden=!open;launch.setAttribute('aria-expanded',String(open));if(open)choose(active);});
+  document.getElementById('ag-close').addEventListener('click',()=>{root.hidden=true;launch.setAttribute('aria-expanded','false');});
+  document.querySelectorAll('[data-ag-model]').forEach(b=>b.addEventListener('click',()=>choose(b.dataset.agModel)));
+  stage.addEventListener('pointerdown',e=>{drag=true;lastX=e.clientX;lastY=e.clientY;stage.setPointerCapture(e.pointerId);});
+  stage.addEventListener('pointermove',e=>{if(!drag)return;rotY+=(e.clientX-lastX)*.009;rotX=Math.max(-1.1,Math.min(1.1,rotX+(e.clientY-lastY)*.007));lastX=e.clientX;lastY=e.clientY;});
+  stage.addEventListener('pointerup',()=>drag=false);stage.addEventListener('pointercancel',()=>drag=false);
+  stage.addEventListener('wheel',e=>{e.preventDefault();zoom=Math.max(.55,Math.min(1.8,zoom*(e.deltaY>0?.92:1.08)));const dist=active==='custom'?Math.max(11,customParams().span*.82,customParams().length*.9):8;camera.position.set(dist/zoom,dist*.62/zoom,dist/zoom);camera.lookAt(0,0,0);},{passive:false});
+  setInfo(active);refreshCustom();
 })();
 </script>
 </body>
@@ -4302,6 +4905,11 @@ class FlightSimActivity : ComponentActivity() {
         private val scope: CoroutineScope
     ) {
         @JavascriptInterface
+        fun setArabic(arabic: Boolean) {
+            // Language hint from the page; no native state depends on it.
+        }
+
+        @JavascriptInterface
         fun askAi(id: String, prompt: String) {
             // The JavaScript bridge is callable by page scripts: reject malformed or oversized input.
             if (id.isBlank() || id.length > 80) return
@@ -4346,6 +4954,46 @@ class FlightSimActivity : ComponentActivity() {
     }
 }
 '''
+
+# V81 integrity checks: Hashin ply failure, multi-block flight-spectrum fatigue and interlaminar initiation screen.
+if 'hft=' not in html_content or 'hfc=' not in html_content or 'hmt=' not in html_content or 'hmc=' not in html_content or 'hashinMode' not in html_content:
+    raise RuntimeError("V81 Hashin ply failure criteria insertion failed")
+if 'w81-cruise-cycles' not in html_content or 'w81-takeoff-cycles' not in html_content or 'w81-turb-cycles' not in html_content or 'damage=blocks.reduce' not in html_content:
+    raise RuntimeError("V81 multi-block flight fatigue spectrum insertion failed")
+if 'w81-sigmaZ' not in html_content or 'w81-tauXZ' not in html_content or 'w81-tauYZ' not in html_content or 'delamFI' not in html_content:
+    raise RuntimeError("V81 interlaminar initiation screen insertion failed")
+
+# V80 integrity checks: ABD laminate stiffness coupled into wing-box skin elements and ply fatigue screening.
+if 'function laminateABD(offset=0)' not in html_content or 'skinABDTop' not in html_content or 'skinABDBottom' not in html_content or 'laminate.A' not in html_content or 'laminate.B' not in html_content or 'laminate.D' not in html_content or 'w80E1' not in html_content or 'w80Cycles' not in html_content or 'maxMiner' not in html_content or 'damage=blocks.reduce' not in html_content:
+    raise RuntimeError("V80 coupled laminate ABD / fatigue insertion failed")
+
+# V79 integrity checks: laminate layer post-processing is tied to MITC4 recovered element kinematics.
+if 'window.__wingboxLaminateCellsV79' not in html_content or 'محلل الطبقات المركبة V81' not in html_content or 'Tsai–Hill' not in html_content or 'function bindWingboxLaminateV79()' not in html_content or 'const qbars=angles.map' not in html_content:
+    raise RuntimeError("V79 ply-by-ply laminate postprocessor insertion failed")
+
+# V78 integrity checks: WebGL clipping section and selected-element through-thickness stress profile.
+if 'wingbox-section-enable-v78' not in html_content or 'uSectionEnabled' not in html_content or 'ملف الإجهاد عبر السماكة — استيفاء خطي تقريبي' not in html_content or 'wingbox-section-position-v78' not in html_content:
+    raise RuntimeError("V78 cutaway section / thickness stress profile insertion failed")
+
+# V77 integrity checks: selectable element stress readout and animated deformation.
+if 'window.__wingboxStressCellsV77' not in html_content or 'wingbox-animate-v77' not in html_content or 'hitTest(clientX,clientY)' not in html_content or 'uDeform' not in html_content or 'disp:cell.ids.map' not in html_content:
+    raise RuntimeError("V77 element selection/deformation viewer insertion failed")
+
+# V76/V77 integrity checks: native WebGL all-surface stress viewer with V77 interaction layer.
+if 'صندوق الجناح المركب المقترن ABD — V81' not in html_content or 'stressCells' not in html_content or 'عارض WebGL V78: مقطع داخلي وملف الإجهاد عبر السماكة' not in html_content or 'wingbox-webgl-v77' not in html_content or 'window.__wingboxStressCellsV77' not in html_content or 'getContext(\'webgl\'' not in html_content:
+    raise RuntimeError("V76 WebGL MITC4 stress viewer insertion failed")
+
+# V72 integrity checks: connected MITC4 wing-box element-centre stress recovery.
+if 'صندوق الجناح المركب المقترن ABD — V81' not in html_content or 'maxTopVM' not in html_content or 'أقصى von Mises — الوجه العلوي' not in html_content or 'stressCount++' not in html_content:
+    raise RuntimeError("V72 connected MITC4 stress recovery insertion failed")
+
+# V71 integrity checks: connected quadrilateral MITC4 wing-box shell solver.
+if 'data-pro-tab="wingbox_mitc4_v71"' not in html_content or 'صندوق الجناح المركب المقترن ABD — V81' not in html_content or 'MITC4 tying-point interpolation' not in html_content or "el.tag==='skin-top'" not in html_content:
+    raise RuntimeError("V71 connected MITC4 wing-box insertion failed")
+
+# V70 integrity checks: require the six-DOF quadrilateral MITC4 flat-shell reference panel.
+if 'data-pro-tab="shell_mitc4_flat_shell_v70"' not in html_content or 'عنصر القشرة الرباعي MITC4 بست درجات حرية — V70' not in html_content or '6: u,v,w,θx,θy,θz' not in html_content or 'MITC4 assumed-natural transverse shear' not in html_content:
+    raise RuntimeError("V70 six-DOF MITC4 flat-shell insertion failed")
 
 # V35 integrity checks: require the triangular shell lab; V34 grillage remains required.
 if 'data-pro-tab="shell_facet_fea"' not in html_content or 'Curved Faceted Shell FEA V37' not in html_content:
@@ -4412,6 +5060,78 @@ if 'data-pro-tab="propeller"' not in html_content or 'tabs.propeller=' not in ht
 if 'function bemtFromDesign' not in html_content or "addEventListener('click',bemtFromDesign)" not in html_content or 'function bemtMake' not in html_content:
     raise RuntimeError("V58 propeller design-import link insertion failed")
 
+# V69 integrity checks: reduced global geometric-stiffness eigenvalue indicator and V68 panel screen.
+if 's3NxBuck' not in html_content or 'bucklingFactor' not in html_content or 'حل ذاتي تحليلي' not in html_content or 'globalBuckling' not in html_content or 'KgW' not in html_content:
+    raise RuntimeError("V68 panel eigenvalue buckling insertion failed")
+
+# V67 integrity checks: V65 shell solver, V66 stress recovery, and three independent spanwise mesh solves.
+if 'استعادة إجهادات الغشاء والانحناء' not in html_content or 'maxTopVM' not in html_content or 'maxBotVM' not in html_content or 'دراسة حساسية الشبكة V67' not in html_content or 'shellConvActive' not in html_content:
+    raise RuntimeError("V67 shell mesh sensitivity / stress recovery integrity check failed")
+
+# V65 integrity checks: assembled 3D triangular shell model with 6 global DOFs per node.
+if 'data-pro-tab="wingbox_shell_fem_v65"' not in html_content or 'محلل القشرة ثلاثي الأبعاد لصندوق الجناح — V69' not in html_content:
+    raise RuntimeError("V65 3D shell FEM tab insertion failed")
+for token in ('const nd=6*nodes.length','function addElement(el)','DmM=','DbM=','Bs=','تجميع مصفوفة الصلابة العالمية'):
+    if token not in html_content:
+        raise RuntimeError("V65 shell FEM integrity check failed: " + token)
+
+# V64 integrity checks: closed-cell wing-box torsion and skin/web buckling screen.
+if 'data-pro-tab="wingbox_shell_v64"' not in html_content or 'محلل قشور صندوق الجناح: الالتواء والانبعاج — V64' not in html_content:
+    raise RuntimeError("V64 wing-box shell panel lab insertion failed")
+for token in ('qT=T/(2*Am)','theta=T*L/(G*J)','sigCrSkin','sigCrWeb','معامل الاحتياط ضد الانبعاج','شبكة ألواح صندوق الجناح'):
+    if token not in html_content:
+        raise RuntimeError("V64 wing-box shell integrity check failed: " + token)
+
+# V63 integrity checks: mesh-based airframe beam FEM solver and audit outputs.
+if 'data-pro-tab="airframe_fem_v63"' not in html_content or 'محلل العناصر المحددة لهيكل الطائرة — V63' not in html_content:
+    raise RuntimeError("V63 airframe FEM tab insertion failed")
+for token in ('const nn=nel+1,nd=2*nn','free=Array.from({length:nd}','فرق الطاقة النسبي','رد الفعل العزمي عند الجذر'):
+    if token not in html_content:
+        raise RuntimeError("V63 FEM solver integrity check failed: " + token)
+
+# V62 integrity checks: exploded assembly, internal wing structure and transparent preliminary stress screen.
+if 'id="ag-structure-controls"' not in html_content or 'function buildInternalWing(g,p)' not in html_content or 'function applyAssemblyView()' not in html_content:
+    raise RuntimeError("V62 exploded assembly / internal structure insertion failed")
+for token in ('ag-exploded','ag-show-structure','ag-material','ag-load','ag-mass','إجهاد انحناء اسمي','internal-wing-structure'):
+    if token not in html_content:
+        raise RuntimeError("V62 structural analysis insertion failed: " + token)
+
+# V61 integrity checks: parametric 3D concept aircraft designer and editable geometry.
+if 'data-ag-model="custom"' not in html_content or 'id="ag-custom-controls"' not in html_content:
+    raise RuntimeError("V61 parametric 3D designer UI insertion failed")
+for token in ('function buildCustomAircraft(p)', 'function customParams()', 'ag-custom-metrics', 'Wingtip navigation lights', 'Landing gear: nose strut'):
+    if token not in html_content:
+        raise RuntimeError("V61 detailed aircraft geometry insertion failed: " + token)
+
+# V60 integrity checks: new aerodynamic and parametric aircraft design laboratories.
+if 'data-pro-tab="aero_design_v60"' not in html_content or 'محاكي الأداء الهوائي للجناح — V60' not in html_content or 'cdInd=k*cl*cl' not in html_content:
+    raise RuntimeError("V60 aerodynamic model insertion failed")
+if 'data-pro-tab="aircraft_design_v60"' not in html_content or 'المصمم الهندسي البارامتري للطائرات — V60' not in html_content or 'mac=2/3*cr' not in html_content:
+    raise RuntimeError("V60 parametric aircraft designer insertion failed")
+
+# V59 integrity checks: interactive aircraft gallery must be present and independently toggleable.
+if 'id="aircraft-gallery"' not in html_content or 'id="aircraft-gallery-launch"' not in html_content:
+    raise RuntimeError("V59 aircraft gallery markup insertion failed")
+if 'function buildModel(id)' not in html_content or 'data-ag-model="helicopter"' not in html_content or 'data-ag-model="f35"' not in html_content or 'data-ag-model="airliner"' not in html_content:
+    raise RuntimeError("V59 3D aircraft model gallery insertion failed")
+if "pointermove" not in html_content or "addEventListener('wheel'" not in html_content:
+    raise RuntimeError("V59 aircraft gallery rotation/zoom controls insertion failed")
+
+# V64-V81 integrity checks: wing-box shell labs, MITC4 flat shell, composite ABD/Hashin/fatigue-spectrum.
+for tab in ('wingbox_shell_v64', 'wingbox_shell_fem_v65', 'shell_mitc4_flat_shell_v70', 'wingbox_mitc4_v71'):
+    if 'data-pro-tab="%s"' % tab not in html_content:
+        raise RuntimeError("V64-V71 wing-box/shell tab insertion failed: " + tab)
+if 'Bredt' not in html_content:
+    raise RuntimeError("V64 closed-cell Bredt-Batho torsion section is missing")
+if 'محلل القشرة ثلاثي الأبعاد لصندوق الجناح — V69' not in html_content or 'eigen' not in html_content:
+    raise RuntimeError("V69 transverse buckling eigen-indicator insertion failed")
+for token in ('w80Nref', 'w80M', 'w80Cycles', 'Tsai–Hill', 'Miner D'):
+    if token not in html_content:
+        raise RuntimeError("V80 composite ABD / Basquin-Miner insertion failed: " + token)
+for token in ('محلل الطبقات المركبة V81', 'Hashin FI', 'maxHashin', 'plyResults', 'cohesive', 'طيف تعب مبسط من ثلاث كتل'):
+    if token not in html_content:
+        raise RuntimeError("V81 Hashin / spectrum / interlaminar insertion failed: " + token)
+
 # Commit all assets, Kotlin activity, and manifest registration together.
 apply_patch_transactionally({
     "app/src/main/assets/flight_sim.html": html_content,
@@ -4423,4 +5143,4 @@ apply_patch_transactionally({
 # 4) القائمة الجانبية: لا يتم تعديل MainScreen.kt هنا.
 #    menu_items_patch.py هو المصدر الوحيد لإدراج عنصر القائمة.
 
-print(">> Flight Lab V58 Engineering Suite applied: propeller BEMT lab linked to the current design; V52 virtual cockpit instruments added; V51 runway takeoff/landing performance lab retained; V50 Engineering Suite applied: PID autopilot tracking and wind-disturbance response lab added; V49 Engineering Suite applied: six-degree-of-freedom rigid-body simulator added; V48 Engineering Suite applied: longitudinal trim and static-stability screening added; V47 Engineering Suite applied: corrected MITC4 bending kinematics and simply-supported Navier benchmark added; V46 Engineering Suite applied: actual MITC4 mesh-refinement study added; V45 Engineering Suite applied: MITC4 plate bending stress recovery and energy audit added; V44 selectable MITC4 plate edge supports and distributed/central nodal loading added; V43 equilibrium/energy/stress audit retained; MITC4 plate reaction equilibrium, strain-energy balance and top/bottom bending stress recovery audit added; V42 mesh sensitivity retained; MITC4 zero-load, linear-load scaling and actual mesh-sensitivity verification lab added; v41 global Mindlin–Reissner plate solver retained; MITC4-style assumed-natural-shear interpolation kernel and rigid-body/linear shear-free patch tests added; Mindlin shear-locking slenderness diagnostic and constant-shear integration audit retained; V38 curved-shell mesh geometry audit, chordal sagitta and thin-wall reference sensitivity retained; V37 top/bottom shell surface stress recovery retained; triangular shell top/bottom surface stress recovery added; V36 shell verification and Navier-series convergence benchmark retained; shell verification and Navier-series convergence benchmark added; V35 triangular faceted shell membrane-bending FEA screening retained; V34 curved-shell bending grillage retained; V33 non-axisymmetric curved cylindrical membrane CST FEA retained; V32 axisymmetric shell bending element retained; V31 axisymmetric solid FEA retained; curved cylindrical-shell membrane screening retained; V29 simply-supported thin shell-panel Navier bending retained; 2D triangular truss direct-stiffness solver, aeroelasticity, fatigue, MDOF, CLT composites, 2D/1D FEA, CFD, propulsion, rotorcraft, navigation, and all earlier laboratories retained; aeroelastic static divergence and control-reversal screening retained; Euler column buckling, isotropic plate buckling, Goodman mean-stress correction, Basquin S-N life estimate, and two-bin Miner cumulative damage retained; v24 CLT composites, 2D/1D FEA, CFD, propulsion, rotorcraft, navigation, and all earlier laboratories retained. Menu item: menu_items_patch.py")
+print(">> Flight Lab V81 Engineering Suite patch prepared: symmetric balanced composite ABD laminate stiffness coupled into upper/lower wing-box skin elements; ply-level Tsai-Hill and Basquin/Miner constant-amplitude fatigue screen added; selectable WebGL MITC4 element readout and amplified animated deformation retained; native WebGL perspective all-surface stress viewer retained; connected MITC4 wing-box with top-skin element von Mises stress heat map added; V72 stress recovery retained; connected MITC4 wing-box shell solver with element-centre top/bottom surface von Mises stress recovery added; V71 connected solver retained for upper/lower skins, webs and ribs; V70 6-DOF MITC4 flat-shell panel reference retained; V69 reduced global spanwise-compression eigenvalue buckling indicator derived from recovered upper-skin shell stresses; V68 Engineering Suite retained: simply-supported rectangular skin-bay analytical eigenvalue buckling screen with critical mode and load factor; V67 Engineering Suite retained: independent three-level spanwise shell mesh sensitivity re-solves plus triangular shell element top/bottom membrane and bending stress recovery with von Mises surface stress envelopes; V65 3D shell FEM retained: closed-cell wing-box shell-panel torsion, Bredt-Batho shear flow, twist, skin/web plate-buckling interaction and rib/spar/skin mesh visualization added; V63 Engineering Suite retained: mesh-based Euler-Bernoulli beam FEM for equivalent wing/fuselage members, global stiffness assembly, distributed and tip loading, deflection/stress recovery, reaction equilibrium and energy audit added; V62 Engineering Suite retained: exploded aircraft assembly view, internal wing spars and ribs, material selector, load-factor control and transparent preliminary wing-root bending stress screen added; V61 parametric 3D aircraft designer retained: parametric 3D aircraft designer with editable span, fuselage length, root/tip chords, sweep, engine count and tail geometry; detailed fuselage loft approximation, cockpit glazing, cabin windows, control surfaces, nacelles, landing gear and navigation lights added; V60 aerodynamic performance and planform labs retained; finite-wing aerodynamic performance model (lift/drag/induced drag/Reynolds/Mach/stall screening) and parametric trapezoidal-wing aircraft designer (planform, MAC, taper, sweep, tail-volume coefficients) added; V59 3D gallery retained; interactive 3D gallery added with helicopter, F-35-inspired stealth fighter, commercial airliner and jet trainer models; drag-to-rotate and wheel zoom; gallery stays collapsed until opened;  propeller BEMT lab linked to the current design; V52 virtual cockpit instruments added; V51 runway takeoff/landing performance lab retained; V50 Engineering Suite applied: PID autopilot tracking and wind-disturbance response lab added; V49 Engineering Suite applied: six-degree-of-freedom rigid-body simulator added; V48 Engineering Suite applied: longitudinal trim and static-stability screening added; V47 Engineering Suite applied: corrected MITC4 bending kinematics and simply-supported Navier benchmark added; V46 Engineering Suite applied: actual MITC4 mesh-refinement study added; V45 Engineering Suite applied: MITC4 plate bending stress recovery and energy audit added; V44 selectable MITC4 plate edge supports and distributed/central nodal loading added; V43 equilibrium/energy/stress audit retained; MITC4 plate reaction equilibrium, strain-energy balance and top/bottom bending stress recovery audit added; V42 mesh sensitivity retained; MITC4 zero-load, linear-load scaling and actual mesh-sensitivity verification lab added; v41 global Mindlin–Reissner plate solver retained; MITC4-style assumed-natural-shear interpolation kernel and rigid-body/linear shear-free patch tests added; Mindlin shear-locking slenderness diagnostic and constant-shear integration audit retained; V38 curved-shell mesh geometry audit, chordal sagitta and thin-wall reference sensitivity retained; V37 top/bottom shell surface stress recovery retained; triangular shell top/bottom surface stress recovery added; V36 shell verification and Navier-series convergence benchmark retained; shell verification and Navier-series convergence benchmark added; V35 triangular faceted shell membrane-bending FEA screening retained; V34 curved-shell bending grillage retained; V33 non-axisymmetric curved cylindrical membrane CST FEA retained; V32 axisymmetric shell bending element retained; V31 axisymmetric solid FEA retained; curved cylindrical-shell membrane screening retained; V29 simply-supported thin shell-panel Navier bending retained; 2D triangular truss direct-stiffness solver, aeroelasticity, fatigue, MDOF, CLT composites, 2D/1D FEA, CFD, propulsion, rotorcraft, navigation, and all earlier laboratories retained; aeroelastic static divergence and control-reversal screening retained; Euler column buckling, isotropic plate buckling, Goodman mean-stress correction, Basquin S-N life estimate, and two-bin Miner cumulative damage retained; v24 CLT composites, 2D/1D FEA, CFD, propulsion, rotorcraft, navigation, and all earlier laboratories retained. Menu item: menu_items_patch.py")
