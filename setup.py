@@ -51254,7 +51254,7 @@ print(">> SAMBANOVA V1 applied: provider SambaNova (4 free models) added to the 
 # Adds provider "Cloudflare" (Workers AI) to the model list. The backend (index.js, provider "cloudflare") needs
 # CLOUDFLARE_API_KEY and CLOUDFLARE_ACCOUNT_ID. Models: gpt-oss-120b / gpt-oss-20b, GLM-4.7-Flash, Llama 4 Scout, Llama 3.1 8B.
 # ==============================================================================
-_CF_MODELS = '"@cf/openai/gpt-oss-120b", "@cf/openai/gpt-oss-20b", "@cf/zai-org/glm-4.7-flash", "@cf/meta/llama-4-scout-17b-16e-instruct", "@cf/meta/llama-3.1-8b-instruct"'
+_CF_MODELS = '"@cf/openai/gpt-oss-120b", "@cf/openai/gpt-oss-20b", "@cf/zai-org/glm-4.7-flash", "@cf/meta/llama-4-scout-17b-16e-instruct", "@cf/meta/llama-3.1-8b-instruct", "@cf/qwen/qwen3.8-27b"'
 _mon_replace(_MM_DATA,
     '    SAMBANOVA("SambaNova", "gpt-oss-120b")\n',
     '    SAMBANOVA("SambaNova", "gpt-oss-120b"),\n'
