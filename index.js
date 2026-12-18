@@ -59,6 +59,7 @@ const app = express();
 // v8: Trust the first proxy (Enzonic / Render / Cloudflare) so req.ip is the real client IP.
 // This makes req.ip safe even if the client sends a fake X-Forwarded-For header.
 app.set('trust proxy', 1);
+app.get('/health', (req, res) => res.status(200).send('ok'));
 app.use(express.json({ limit: '25mb' }));
 
 const upload = multer({
@@ -74,7 +75,25 @@ const ED25519_PRIVATE_KEY_RAW  = (process.env.ED25519_PRIVATE_KEY || '').trim();
 const FIREBASE_SERVICE_ACCOUNT = process.env.FIREBASE_SERVICE_ACCOUNT;
 const FIREBASE_STORAGE_BUCKET  = process.env.FIREBASE_STORAGE_BUCKET;
 const REPLICATE_TOKEN          = process.env.REPLICATE_TOKEN;
-const BASE_URL                 = (process.env.BASE_URL || 'https://voiceassistantfinal.enzonic.dev').trim().replace(/\/+$/, '');
+// ── Failover URLs: Render first, then Enzonic. BASE_URL env may hold a comma-separated list to override.
+const RENDER_URL  = 'https://voiceassistantfinal-1.onrender.com';
+const ENZONIC_URL = 'https://voiceassistantfinal.enzonic.dev';
+const BASE_URLS = (process.env.BASE_URL || (RENDER_URL + ',' + ENZONIC_URL))
+    .split(',').map(u => u.trim().replace(/\/+$/, '')).filter(Boolean);
+// This server's own URL: in-memory jobs (GitHub compile, AppBuilder) must call back to the SAME instance.
+const SELF_URL = (process.env.SELF_URL || process.env.RENDER_EXTERNAL_URL || (process.env.RENDER ? RENDER_URL : ENZONIC_URL)).trim().replace(/\/+$/, '');
+// BASE_URL: used for stateless callbacks (Replicate webhook, NowPayments IPN). Switches to the healthy server.
+let BASE_URL = BASE_URLS[0];
+async function pickBaseUrl() {
+    for (const u of BASE_URLS) {
+        if (u === SELF_URL) { BASE_URL = u; return; }
+        try {
+            const r = await fetch(u + '/health', { signal: AbortSignal.timeout(4000) });
+            if (r.ok) { BASE_URL = u; return; }
+        } catch (_) { /* try next */ }
+    }
+}
+if (BASE_URLS.length > 1) { setTimeout(pickBaseUrl, 5000); setInterval(pickBaseUrl, 60000).unref(); }
 
 const REPLICATE_VIDEO_VERSION      = process.env.REPLICATE_VIDEO_VERSION;
 const REPLICATE_MUSIC_VERSION      = process.env.REPLICATE_MUSIC_VERSION;
@@ -6938,7 +6957,7 @@ async function esp32GhCompile(code, board, spec) {
     const timer = setTimeout(() => entry.finish({ status: 'timeout' }), ESP32_GH_TIMEOUT_MS);
     try {
         const inputs = {
-            job_id: id, token: entry.token, server: BASE_URL, board,
+            job_id: id, token: entry.token, server: SELF_URL, board,
             fqbn: spec.fqbn, core: spec.core, artifact: spec.artifact, ext: spec.ext, loose: spec.loose ? '1' : '0'
         };
         let r;
@@ -7549,7 +7568,7 @@ app.post('/api/appbuilder/build', async (req, res) => {
     appBuilderJobs.set(jobId, job);
 
     const inputs = {
-        job_id: jobId, token: job.token, server: BASE_URL, platform,
+        job_id: jobId, token: job.token, server: SELF_URL, platform,
         app_name: appName, package_name: packageName
     };
     let r;
@@ -7656,7 +7675,7 @@ app.get('/api/appbuilder/status/:jobId', (req, res) => {
         status: job.status,
         platform: job.platform,
         fileName: job.fileName || null,
-        downloadUrl: job.status === 'ok' ? `${BASE_URL}/api/appbuilder/download/${job.jobId}` : null,
+        downloadUrl: job.status === 'ok' ? `${SELF_URL}/api/appbuilder/download/${job.jobId}` : null,
         error: job.status === 'failed' ? (job.errorText || 'build failed') : null
     });
 });
