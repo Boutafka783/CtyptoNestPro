@@ -120,6 +120,22 @@ sealed class SiteDeployResult {
     class Failure(val code: String, val message: String) : SiteDeployResult()
 }
 
+/** Server candidates for one request: the last address that worked goes first, then the configured one. */
+object ServerFailover {
+    @Volatile private var lastGood: String? = null
+
+    fun order(baseUrl: String): List<String> {
+        val base = baseUrl.trim().trimEnd('/')
+        val good = lastGood
+        return if (good != null && good != base) listOf(good, base) else listOf(base)
+    }
+
+    /** 502/503/504 = the host's gateway is up but the app behind it is not (cold start / redeploy). */
+    fun isGatewayDown(status: Int): Boolean = status == 502 || status == 503 || status == 504
+
+    fun markGood(baseUrl: String) { lastGood = baseUrl.trim().trimEnd('/') }
+}
+
 /** POST {server}/api/site/deploy - the server holds the Netlify / Cloudflare tokens; the app never sees them. */
 object SiteDeployClient {
     private const val DEPLOY_TIMEOUT_MS = 150_000
