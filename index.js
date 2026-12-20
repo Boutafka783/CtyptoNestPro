@@ -3867,6 +3867,10 @@ app.post('/api/translate-video', upload.single('video'), async (req, res) => {
     }
 });
 
+// ── Repo agent (للمالك فقط: Claude + أدوات قراءة للمستودع؛ يتعطل تلقائياً بدون REPO_AGENT_TOKEN) ──
+const { registerRepoAgent } = require('./repo_agent');
+registerRepoAgent(app, { apiKey: CLAUDE_API_KEY });
+
 app.use((err, req, res, next) => {
     if (err instanceof multer.MulterError) {
         if (err.code === 'LIMIT_FILE_SIZE') return res.status(413).json({ error: 'Video too large (max 100MB)' });

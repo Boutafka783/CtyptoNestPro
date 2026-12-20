@@ -14,7 +14,9 @@ COPY --chown=node:node package.json package-lock.json* ./
 RUN if [ -f package-lock.json ]; then npm ci --omit=dev --no-audit --no-fund; \
     else npm install --omit=dev --no-audit --no-fund; fi
 
-COPY --chown=node:node index.js ./
+COPY --chown=node:node index.js repo_agent.js ./
+# يفشل البناء مبكراً إن كُسرت الصياغة في أحد الملفين
+RUN node --check index.js && node --check repo_agent.js
 
 ENV NODE_ENV=production \
     PORT=10000 \

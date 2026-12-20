@@ -4,7 +4,9 @@
   "description": "Zevorix AI backend",
   "main": "index.js",
   "scripts": {
-    "start": "node index.js"
+    "start": "node index.js",
+    "test": "node --test repo_agent.test.js",
+    "check": "node --check index.js && node --check repo_agent.js"
   },
   "engines": {
     "node": ">=18.17"
@@ -13,6 +15,7 @@
     "@sendgrid/mail": "^8.1.0",
     "cheerio": "^1.0.0",
     "express": "^4.18.2",
+    "ffmpeg-static": "^5.2.0",
     "firebase-admin": "^11.8.0",
     "googleapis": ">=130.0.0",
     "helmet": "^8.1.0",
