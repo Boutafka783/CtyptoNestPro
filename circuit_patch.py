@@ -18878,8 +18878,11 @@ class CircuitSimulatorActivity : ComponentActivity() {
     private fun callBackend(mode: String, payload: String): Pair<Boolean, String> {
         val base = backendBase()
         if (base.isEmpty()) return false to msg("عنوان السيرفر غير مضبوط.", "Server URL is not configured.")
-        val key = LicenseManager.getBackendKey()
-        if (key.isEmpty()) return false to msg("لا يوجد ترخيص مفعّل.", "No active license.")
+        // Same fallback as the normal chat: without a license the server still decides (free mode / free models / 401),
+        // instead of the lab refusing locally with "No active license".
+        val key = LicenseManager.getBackendKey().ifBlank {
+            if (!com.zevorix.assistant.data.PaymentConfigManager.isPaymentEnabled.value) "FREE_MODE" else "POINTS_MODE"
+        }
         val did = CreditsManager.currentDeviceId()
         if (did.isEmpty()) return false to msg("معرّف الجهاز غير جاهز بعد.", "Device id is not ready yet.")
 

@@ -132,8 +132,11 @@ object LabServerAi {
         if (payload.isBlank() || payload.length > 20_000) return false to m("النص فارغ أو طويل جداً.", "The text is empty or too long.")
         val base = backendBase()
         if (base.isEmpty()) return false to m("عنوان السيرفر غير مضبوط.", "Server URL is not configured.")
-        val key = LicenseManager.getBackendKey()
-        if (key.isEmpty()) return false to m("لا يوجد ترخيص مفعّل.", "No active license.")
+        // Same fallback as the normal chat: without a license the server still decides (free mode / free models / 401),
+        // instead of the lab refusing locally with "No active license".
+        val key = LicenseManager.getBackendKey().ifBlank {
+            if (!com.zevorix.assistant.data.PaymentConfigManager.isPaymentEnabled.value) "FREE_MODE" else "POINTS_MODE"
+        }
         val did = CreditsManager.currentDeviceId()
         if (did.isEmpty()) return false to m("معرّف الجهاز غير جاهز بعد.", "Device id is not ready yet.")
         if (busy) return false to m("هناك طلب قيد التنفيذ، انتظر قليلاً.", "A request is already running.")
