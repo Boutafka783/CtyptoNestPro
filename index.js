@@ -372,7 +372,7 @@ async function getPaymentEnabledForPackage(pkg) {
 const isFreeKey = (k) => k === FREE_MODE_KEY && !paymentEnabledCache;
 const isAcceptedKey = (k) => isFreeKey(k) || isValidLicenseKey(k);
 const FREE_MODE_ROUTES = new Set([
-    '/api/ai/chat', '/api/ai/chat/stream', '/api/ai/image', '/api/ai/image-edit', '/api/ai/tts', '/api/ai/stt', '/api/ai/circuit', '/api/ai/lab', '/api/esp32/compile', '/api/esp32/ai', '/api/appbuilder/build',
+    '/api/ai/chat', '/api/ai/chat/stream', '/api/ai/image', '/api/ai/image-edit', '/api/ai/tts', '/api/ai/stt', '/api/ai/circuit', '/api/ai/lab', '/api/esp32/compile', '/api/esp32/ai', '/api/appbuilder/build', '/api/site/deploy',
     '/api/ai/search',   // web search: free (Gemini free models + Google Search grounding)
     '/api/ai/browse'    // link reading: free (fetch URL + Gemini free models)
 ]);
@@ -7792,6 +7792,265 @@ app.post('/api/appbuilder/build', async (req, res) => {
 });
 
 // GitHub Actions -> downloads the complete project spec. Moves the job to "building".
+// ============================================================================
+// WEBSITE_PATCH_V1 (server) — publish generated websites to Netlify / Cloudflare Pages
+//   POST /api/site/deploy { licenseKey, deviceId, provider:'netlify'|'cloudflare', appId, title, files:{ 'index.html': '...' } }
+//        -> { ok:true, url, provider, siteName }
+//   Env: NETLIFY_TOKEN (or NETLIFY_AUTH_TOKEN)                         -> enables provider "netlify"
+//        CLOUDFLARE_API_TOKEN + CLOUDFLARE_ACCOUNT_ID                  -> enables provider "cloudflare" (token needs Pages:Edit)
+//        SITE_PROVIDER_ORDER (default "cloudflare,netlify"): provider "auto" tries them in this order and falls back to the next one on failure
+//        SITE_DEPLOY_COST (2) · SITE_MAX_DEPLOYS_PER_DAY (10) · SITE_MAX_FILES (12) · SITE_MAX_BYTES (5242880)
+//        SITE_ALLOW_PASSWORD_FORMS=1 (default: pages with a password field are refused, to stop phishing pages on your account)
+//        NETLIFY_API_BASE / CLOUDFLARE_API_BASE (tests only)
+// ============================================================================
+const SITE_NETLIFY_TOKEN = (process.env.NETLIFY_TOKEN || process.env.NETLIFY_AUTH_TOKEN || '').trim();
+const SITE_CF_TOKEN      = (process.env.CLOUDFLARE_API_TOKEN || '').trim();
+const SITE_CF_ACCOUNT    = (process.env.CLOUDFLARE_ACCOUNT_ID || '').trim();
+const SITE_NL_BASE       = (process.env.NETLIFY_API_BASE || 'https://api.netlify.com/api/v1').replace(/\/+$/, '');
+const SITE_CF_BASE       = (process.env.CLOUDFLARE_API_BASE || 'https://api.cloudflare.com/client/v4').replace(/\/+$/, '');
+const SITE_DEPLOY_COST   = Math.min(2000, Math.max(1, parseInt(process.env.SITE_DEPLOY_COST || '', 10) || 2));
+const SITE_MAX_PER_DAY   = Math.max(1, parseInt(process.env.SITE_MAX_DEPLOYS_PER_DAY || '', 10) || 10);
+const SITE_MAX_FILES     = Math.max(1, parseInt(process.env.SITE_MAX_FILES || '', 10) || 12);
+const SITE_MAX_BYTES     = Math.max(10_000, parseInt(process.env.SITE_MAX_BYTES || '', 10) || 5 * 1024 * 1024);
+const SITE_ALLOW_PW      = process.env.SITE_ALLOW_PASSWORD_FORMS === '1';
+const SITE_ORDER = (process.env.SITE_PROVIDER_ORDER || 'cloudflare,netlify').split(',').map(x => x.trim().toLowerCase()).filter((x, i, a) => (x === 'netlify' || x === 'cloudflare') && a.indexOf(x) === i);
+if (!SITE_ORDER.length) SITE_ORDER.push('cloudflare', 'netlify');
+const siteDeployLimiter  = new RateLimiter(4, 60_000, 'sitedeploy');
+const siteDailyCount     = new Map();   // deviceId -> { day, n }
+const SITE_EXT_OK = new Set(['html', 'htm', 'css', 'js', 'json', 'svg', 'txt', 'xml', 'webmanifest']);
+const SITE_MIME = { html: 'text/html; charset=utf-8', htm: 'text/html; charset=utf-8', css: 'text/css; charset=utf-8',
+    js: 'application/javascript; charset=utf-8', json: 'application/json; charset=utf-8', svg: 'image/svg+xml',
+    txt: 'text/plain; charset=utf-8', xml: 'application/xml; charset=utf-8', webmanifest: 'application/manifest+json; charset=utf-8' };
+let siteBlake3 = null;
+try { siteBlake3 = require('blake3'); } catch (_) { siteBlake3 = null; }
+
+class SiteError extends Error {
+    constructor(code, message, status) { super(message || code); this.code = code; this.httpStatus = status || 400; }
+}
+
+function siteProviderReady(p) {
+    if (p === 'netlify') return !!SITE_NETLIFY_TOKEN;
+    if (p === 'cloudflare') return !!(SITE_CF_TOKEN && SITE_CF_ACCOUNT);
+    return false;
+}
+
+// Stable, unique-per-app project name: <slug of the title>-<6 hex of sha1(deviceId:appId)>. Same app => same site on every deploy.
+function siteProjectName(title, deviceId, appId) {
+    let slug = String(title || '').toLowerCase().normalize('NFKD').replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 30).replace(/-+$/g, '');
+    if (!slug) slug = 'site';
+    const h = crypto.createHash('sha1').update(`${deviceId}:${appId}`).digest('hex').slice(0, 6);
+    return `zx-${slug}-${h}`.slice(0, 58);
+}
+
+// Validates the project and returns [{ path, buf, ext }] (index.html guaranteed). Throws SiteError.
+function siteNormalizeFiles(raw) {
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) throw new SiteError('BAD_SITE', 'files is required');
+    const out = [];
+    let total = 0;
+    for (const [k, v] of Object.entries(raw)) {
+        if (typeof v !== 'string') throw new SiteError('BAD_SITE', `file ${String(k).slice(0, 40)} is not text`);
+        const p = String(k).replace(/\\/g, '/').replace(/^\.?\//, '');
+        if (!/^[A-Za-z0-9_][A-Za-z0-9_.-]*(\/[A-Za-z0-9_][A-Za-z0-9_.-]*){0,3}$/.test(p) || p.length > 100 || p.includes('..')) {
+            throw new SiteError('BAD_SITE', `unsafe path: ${p.slice(0, 60)}`);
+        }
+        const ext = (p.split('.').pop() || '').toLowerCase();
+        if (!SITE_EXT_OK.has(ext)) throw new SiteError('BAD_SITE', `file type not allowed: ${p}`);
+        if (p.toLowerCase().startsWith('libs/')) throw new SiteError('BAD_SITE', 'libs/ is not allowed in a website');
+        if (!v.trim()) throw new SiteError('BAD_SITE', `empty file: ${p}`);
+        const buf = Buffer.from(v, 'utf8');
+        total += buf.length;
+        if (total > SITE_MAX_BYTES) throw new SiteError('SITE_TOO_LARGE', 'site is too large', 413);
+        if (!SITE_ALLOW_PW && (ext === 'html' || ext === 'htm' || ext === 'js') && /type\s*=\s*["']?password/i.test(v)) {
+            throw new SiteError('SITE_BLOCKED', 'password fields are not allowed in published sites');
+        }
+        if (out.some(f => f.path === p)) continue;
+        out.push({ path: p, buf, ext });
+    }
+    if (out.length === 0 || out.length > SITE_MAX_FILES) throw new SiteError('BAD_SITE', `a site needs 1-${SITE_MAX_FILES} files`);
+    if (!out.some(f => f.path === 'index.html')) throw new SiteError('BAD_SITE', 'index.html is missing');
+    return out;
+}
+
+async function siteJson(r) {
+    const t = await r.text();
+    try { return t ? JSON.parse(t) : {}; } catch (_) { return { _raw: t.slice(0, 300) }; }
+}
+function siteMsg(j, status) {
+    if (j && Array.isArray(j.errors) && j.errors[0]) return String(j.errors[0].message || j.errors[0].code).slice(0, 200);
+    if (j && j.message) return String(j.message).slice(0, 200);
+    if (j && j.error) return String(j.error).slice(0, 200);
+    return `HTTP ${status}`;
+}
+
+// ───────── Netlify: file-digest deploy (create site if needed -> declare sha1 digests -> upload only what is required) ─────────
+async function siteDeployNetlify(name, files) {
+    const H = { 'Authorization': `Bearer ${SITE_NETLIFY_TOKEN}`, 'User-Agent': 'zevorix-server' };
+    const call = async (method, path, body, extra) => {
+        const r = await fetch(`${SITE_NL_BASE}${path}`, {
+            method, headers: Object.assign({}, H, body !== undefined && !(body instanceof Buffer) ? { 'Content-Type': 'application/json' } : {}, extra || {}),
+            body: body === undefined ? undefined : (body instanceof Buffer ? body : JSON.stringify(body)),
+            signal: AbortSignal.timeout(60_000)
+        });
+        return { status: r.status, json: await siteJson(r) };
+    };
+    let siteRes = await call('GET', `/sites/${name}.netlify.app`);
+    let site = siteRes.status === 200 ? siteRes.json : null;
+    let finalName = name;
+    if (!site) {
+        let c = await call('POST', '/sites', { name });
+        if (c.status === 422) {                                   // name taken by somebody else: add a random suffix
+            finalName = `${name}-${crypto.randomBytes(2).toString('hex')}`.slice(0, 63);
+            c = await call('POST', '/sites', { name: finalName });
+        }
+        if (c.status < 200 || c.status >= 300 || !c.json.id) throw new SiteError('DEPLOY_FAILED', `Netlify: ${siteMsg(c.json, c.status)}`, 502);
+        site = c.json;
+    }
+    const digests = {};
+    const byDigest = new Map();
+    for (const f of files) {
+        const sha = crypto.createHash('sha1').update(f.buf).digest('hex');
+        digests['/' + f.path] = sha;
+        if (!byDigest.has(sha)) byDigest.set(sha, []);
+        byDigest.get(sha).push(f);
+    }
+    const d = await call('POST', `/sites/${site.id}/deploys`, { files: digests });
+    if (d.status < 200 || d.status >= 300 || !d.json.id) throw new SiteError('DEPLOY_FAILED', `Netlify: ${siteMsg(d.json, d.status)}`, 502);
+    const required = Array.isArray(d.json.required) ? d.json.required : [];
+    for (const sha of required) {
+        for (const f of (byDigest.get(sha) || [])) {
+            const u = await call('PUT', `/deploys/${d.json.id}/files/${f.path.split('/').map(encodeURIComponent).join('/')}`, f.buf, { 'Content-Type': 'application/octet-stream' });
+            if (u.status < 200 || u.status >= 300) throw new SiteError('DEPLOY_FAILED', `Netlify upload ${f.path}: ${siteMsg(u.json, u.status)}`, 502);
+        }
+    }
+    let state = d.json.state || '';
+    for (let i = 0; i < 30 && state !== 'ready'; i++) {          // up to ~60 s
+        if (state === 'error') break;
+        await new Promise(r => setTimeout(r, 2000));
+        const g = await call('GET', `/deploys/${d.json.id}`);
+        if (g.status === 200) state = g.json.state || state;
+    }
+    if (state === 'error') throw new SiteError('DEPLOY_FAILED', 'Netlify: the deploy ended with an error', 502);
+    if (state !== 'ready') throw new SiteError('DEPLOY_FAILED', 'Netlify: the deploy did not finish in time', 504);
+    const url = String(site.ssl_url || site.url || `https://${finalName}.netlify.app`).replace(/^http:\/\//, 'https://');
+    return { url, siteName: finalName, deployId: d.json.id };
+}
+
+// ───────── Cloudflare Pages: direct upload (project -> upload JWT -> missing hashes -> upload -> upsert -> deployment) ─────────
+function siteCfHash(buf, ext) {
+    const b64 = buf.toString('base64');
+    if (siteBlake3 && typeof siteBlake3.hash === 'function') {
+        return Buffer.from(siteBlake3.hash(Buffer.from(b64 + ext))).toString('hex').slice(0, 32);   // same scheme as wrangler
+    }
+    return crypto.createHash('sha256').update(b64 + ext).digest('hex').slice(0, 32);                 // fallback if "blake3" is not installed
+}
+async function siteDeployCloudflare(name, files) {
+    const acct = SITE_CF_ACCOUNT;
+    const api = async (method, path, opts) => {
+        opts = opts || {};
+        const headers = { 'Authorization': `Bearer ${opts.token || SITE_CF_TOKEN}`, 'User-Agent': 'zevorix-server' };
+        let body;
+        if (opts.form) body = opts.form;
+        else if (opts.json !== undefined) { headers['Content-Type'] = 'application/json'; body = JSON.stringify(opts.json); }
+        const r = await fetch(`${SITE_CF_BASE}${path}`, { method, headers, body, signal: AbortSignal.timeout(60_000) });
+        return { status: r.status, json: await siteJson(r) };
+    };
+    const fail = (what, r) => new SiteError('DEPLOY_FAILED', `Cloudflare ${what}: ${siteMsg(r.json, r.status)}`, 502);
+    let proj = await api('GET', `/accounts/${acct}/pages/projects/${name}`);
+    if (proj.status === 404) {
+        proj = await api('POST', `/accounts/${acct}/pages/projects`, { json: { name, production_branch: 'main' } });
+        if (proj.status < 200 || proj.status >= 300) throw fail('create project', proj);
+    } else if (proj.status < 200 || proj.status >= 300) throw fail('project', proj);
+    const subdomain = (proj.json.result && proj.json.result.subdomain) || `${name}.pages.dev`;
+    const tk = await api('GET', `/accounts/${acct}/pages/projects/${name}/upload-token`);
+    const jwt = tk.json && tk.json.result && tk.json.result.jwt;
+    if (tk.status !== 200 || !jwt) throw fail('upload token', tk);
+    const manifest = {};
+    const entries = files.map(f => ({ f, hash: siteCfHash(f.buf, f.ext) }));
+    for (const e of entries) manifest['/' + e.f.path] = e.hash;
+    const hashes = [...new Set(entries.map(e => e.hash))];
+    const miss = await api('POST', '/pages/assets/check-missing', { token: jwt, json: { hashes } });
+    if (miss.status !== 200) throw fail('check-missing', miss);
+    const missing = new Set(Array.isArray(miss.json.result) ? miss.json.result : hashes);
+    const payload = [];
+    for (const e of entries) {
+        if (!missing.has(e.hash)) continue;
+        missing.delete(e.hash);                                                // one upload per unique hash
+        payload.push({ key: e.hash, value: e.f.buf.toString('base64'), metadata: { contentType: SITE_MIME[e.f.ext] || 'application/octet-stream' }, base64: true });
+    }
+    if (payload.length) {
+        const up = await api('POST', '/pages/assets/upload', { token: jwt, json: payload });
+        if (up.status < 200 || up.status >= 300) throw fail('upload', up);
+    }
+    const ups = await api('POST', '/pages/assets/upsert-hashes', { token: jwt, json: { hashes } });
+    if (ups.status < 200 || ups.status >= 300) throw fail('upsert-hashes', ups);
+    const form = new FormData();
+    form.append('manifest', JSON.stringify(manifest));
+    form.append('branch', 'main');
+    const dep = await api('POST', `/accounts/${acct}/pages/projects/${name}/deployments`, { form });
+    if (dep.status < 200 || dep.status >= 300) throw fail('deployment', dep);
+    return { url: `https://${subdomain}`, siteName: name, deployId: (dep.json.result && dep.json.result.id) || '' };
+}
+
+function siteDailyOk(deviceId) {
+    const day = new Date().toISOString().slice(0, 10);
+    const cur = siteDailyCount.get(deviceId);
+    if (!cur || cur.day !== day) { siteDailyCount.set(deviceId, { day, n: 0 }); return true; }
+    return cur.n < SITE_MAX_PER_DAY;
+}
+function siteDailyBump(deviceId) {
+    const day = new Date().toISOString().slice(0, 10);
+    const cur = siteDailyCount.get(deviceId);
+    if (!cur || cur.day !== day) siteDailyCount.set(deviceId, { day, n: 1 }); else cur.n++;
+    if (siteDailyCount.size > 20000) siteDailyCount.clear();
+}
+
+app.post('/api/site/deploy', async (req, res) => {
+    const b = req.body || {};
+    const { licenseKey, deviceId } = b;
+    if (!isValidDeviceId(deviceId)) return res.status(400).json({ error: 'Invalid device' });
+    if (!isAcceptedKey(licenseKey)) return res.status(401).json({ error: 'INVALID_LICENSE', reason: 'bad_key_signature' });
+    const wanted = typeof b.provider === 'string' && b.provider.trim() ? b.provider.trim().toLowerCase() : 'auto';
+    if (wanted !== 'netlify' && wanted !== 'cloudflare' && wanted !== 'auto') return res.status(400).json({ error: 'BAD_PROVIDER' });
+    const candidates = wanted === 'auto' ? SITE_ORDER.filter(siteProviderReady) : (siteProviderReady(wanted) ? [wanted] : []);
+    if (!candidates.length) return res.status(503).json({ error: 'SITE_NOT_CONFIGURED', provider: wanted });
+    const appId = typeof b.appId === 'string' ? b.appId.trim() : '';
+    if (!/^[A-Za-z0-9]{3,30}$/.test(appId)) return res.status(400).json({ error: 'BAD_SITE', message: 'bad appId' });
+    let files;
+    try { files = siteNormalizeFiles(b.files); }
+    catch (e) { return res.status(e.httpStatus || 400).json({ error: e.code || 'BAD_SITE', message: e.message }); }
+
+    const rl = limitCheck(siteDeployLimiter, licenseKey, deviceId, req.ip);
+    if (!rl.allowed) return res.status(429).json({ error: 'RATE_LIMIT', retryAfter: Math.ceil((rl.resetAt - Date.now()) / 1000) });
+    if (!siteDailyOk(deviceId)) return res.status(429).json({ error: 'DAILY_LIMIT', limit: SITE_MAX_PER_DAY });
+
+    const name = siteProjectName(b.title, deviceId, appId);
+    let charge;
+    try {
+        charge = await deductCredits(licenseKey, deviceId, SITE_DEPLOY_COST, 'sitedeploy', `${candidates[0]}: ${name}`.slice(0, 100));
+    } catch (e) {
+        return sendTtsChargeError(res, e);
+    }
+    const creditJobId = (charge && charge.jobId) || null;
+    let lastErr = null;
+    for (const provider of candidates) {                 // "auto": Cloudflare first, then Netlify (SITE_PROVIDER_ORDER)
+        try {
+            const r = provider === 'netlify' ? await siteDeployNetlify(name, files) : await siteDeployCloudflare(name, files);
+            siteDailyBump(deviceId);
+            console.log(`[site] ${provider} ${r.siteName} deployed (${files.length} files)`);
+            return res.set('Cache-Control', 'no-store').json({ ok: true, url: r.url, provider, siteName: r.siteName });
+        } catch (e) {
+            lastErr = e;
+            console.error(`[site] ${provider} ${name} failed:`, e && e.message ? e.message : e);
+        }
+    }
+    if (creditJobId) failJob(creditJobId, `sitedeploy failed (${candidates.join('>')})`).catch(() => {});
+    const e = lastErr;
+    res.status((e && e.httpStatus) || 502).json({ error: (e && e.code) || 'DEPLOY_FAILED', message: String((e && e.message) || '').slice(0, 300), refunded: !!creditJobId });
+});
+// ============================================================================
+// /WEBSITE_PATCH_V1 (server)
+// ============================================================================
+
 app.get('/api/appbuilder/gh/bundle/:jobId', (req, res) => {
     const job = appBuilderJobs.get(req.params.jobId);
     if (!job || !appBuilderTokenOk(job, req.get('x-compile-token'))) {
