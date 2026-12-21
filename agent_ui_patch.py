@@ -86,8 +86,16 @@ if MARK not in s:
 VM_MEMBERS = r'''    // ---------------- /* ZV-AGENT-UI V1 */ App agent ----------------
     private var agentConfirmDeferred: kotlinx.coroutines.CompletableDeferred<Boolean>? = null
 
+    // Agent mode is remembered between launches (ON by default; the user's last choice wins).
+    private val agentPrefs = getApplication<Application>().getSharedPreferences("zv_agent", android.content.Context.MODE_PRIVATE)
+
+    init {
+        _uiState.update { it.copy(agentMode = agentPrefs.getBoolean("agent_mode", true)) }
+    }
+
     fun toggleAgentMode() {
         val on = !_uiState.value.agentMode
+        agentPrefs.edit().putBoolean("agent_mode", on).apply()
         _uiState.update { it.copy(agentMode = on) }
         val lang = _uiState.value.language
         repository.addAssistantMessage(
