@@ -2781,7 +2781,7 @@ UI_BLOCK = UI_MARK + r"""
   function ar(){ return typeof AR!=='undefined' && !!AR; }
   function floating(){
     return [].filter.call(document.body.children,function(e){
-      if(e===sheet||e===btn) return false;
+      if(e===sheet||e===btn||e.id==='zvChatFab') return false;
       if(e.id==='zvAddonMenu') return true;
       return e.tagName==='BUTTON' && (e.classList.contains('zvu-off')||(getComputedStyle(e).position==='fixed'&&getComputedStyle(e).display!=='none'));
     });
@@ -2916,7 +2916,7 @@ HUB_BLOCK = HUB_MARK + r"""
     ['other','أخرى','Other',/./]
   ];
   var SOURCES='#zvHdrPop button,#zvToolsPop button,#zvAddonMenuItems button,body>button';
-  var SKIP=/^(zvToolsBtn|zvuBtn|zvHdrBtn|btnMore|btnLang|btnClose|zvAiMoreBtn)$/;
+  var SKIP=/^(zvToolsBtn|zvuBtn|zvHdrBtn|btnMore|btnLang|btnClose|zvAiMoreBtn|zvChatFab)$/;
   var hub=null,list=null,input=null,open={file:true};
   function collect(){
     var seen={},out=[];
