@@ -22,9 +22,6 @@ jobs:
     # Gemini / OpenAI / Claude: يقرؤها التطبيق وقت البناء (BuildConfig) من GitHub Secrets.
     # مفاتيح DeepSeek / Groq / OpenRouter موجودة على خادم Render (index.js) وليست هنا.
     env:
-      GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
-      OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
-      CLAUDE_API_KEY: ${{ secrets.CLAUDE_API_KEY }}
       COMPILE_KEY: ${{ secrets.COMPILE_KEY }}
       HF_TOKEN: ${{ secrets.HF_TOKEN }}
       VIDEO_SERVER_URL: ${{ secrets.VIDEO_SERVER_URL }}
@@ -70,7 +67,7 @@ jobs:
           for n in GOOGLE_SERVICES_JSON KEYSTORE_BASE64 KEYSTORE_PASSWORD KEY_ALIAS KEY_PASSWORD; do
             if [ -n "${!n}" ]; then echo "✅ $n"; else echo "❌ $n is EMPTY (required)"; MISSING_REQUIRED=1; fi
           done
-          for n in COMPILE_KEY HF_TOKEN VIDEO_SERVER_URL VPN_SERVERS_JSON GEMINI_API_KEY OPENAI_API_KEY CLAUDE_API_KEY; do
+          for n in COMPILE_KEY HF_TOKEN VIDEO_SERVER_URL VPN_SERVERS_JSON; do
             if [ -n "${!n}" ]; then echo "✅ $n"; else echo "⚠️ $n is empty (optional)"; fi
           done
           echo "Privacy policy URL: $PRIVACY_POLICY_URL"
@@ -1002,6 +999,11 @@ jobs:
         run: |
           [ -f agent_ui_patch.py ] || { echo "❌ ERROR: agent_ui_patch.py not found in repo root!"; exit 1; }
           python agent_ui_patch.py
+
+      - name: Apply Model Notice patch (show which model answered)
+        run: |
+          [ -f model_notice_patch.py ] || { echo "❌ ERROR: model_notice_patch.py not found in repo root!"; exit 1; }
+          python model_notice_patch.py .
           P=app/src/main/java/com/zevorix/assistant
           grep -q "agentMode" "$P/viewmodel/MainUiState.kt" || { echo "❌ ERROR: agentMode missing in MainUiState"; exit 1; }
           grep -q "AgentRunner.run" "$P/viewmodel/MainViewModel.kt" || { echo "❌ ERROR: MainViewModel does not call AgentRunner"; exit 1; }
